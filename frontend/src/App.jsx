@@ -7,8 +7,9 @@ import {
   CalendarClock,
   CalendarDays,
   LayoutDashboard,
-  ShieldCheck,
+  Moon,
   Stethoscope,
+  Sun,
   Users,
   Wifi,
 } from 'lucide-react'
@@ -35,26 +36,6 @@ const NAV_ITEMS = [
   { id: 'ai_bot', label: 'AI Knowledge & Bot', icon: BookOpen },
 ]
 
-function SubTabBar({ tabs, active, onChange }) {
-  return (
-    <div className="inline-flex gap-1.5 p-1.5 mb-5 bg-white/80 backdrop-blur rounded-xl border border-slate-200/80 shadow-sm">
-      {tabs.map((t) => (
-        <button
-          key={t.id}
-          onClick={() => onChange(t.id)}
-          className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-all ${
-            active === t.id
-              ? 'bg-gradient-to-r from-[#178582] to-[#0f6260] text-white shadow-md shadow-[#178582]/30 border border-[#BFA181]/40'
-              : 'text-[#0A1828]/70 hover:bg-[#0A1828]/5 hover:text-[#0A1828]'
-          }`}
-        >
-          {t.label}
-        </button>
-      ))}
-    </div>
-  )
-}
-
 export default function App() {
   const [activeTab, setActiveTab] = useState('overview')
   const [subTab, setSubTab] = useState({
@@ -64,30 +45,63 @@ export default function App() {
   })
   const [wsConnected, setWsConnected] = useState(false)
   const [refreshSignal, setRefreshSignal] = useState(0)
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('medidesk_theme') === 'dark')
+
+  const toggleTheme = () => {
+    setDarkMode((prev) => {
+      const next = !prev
+      localStorage.setItem('medidesk_theme', next ? 'dark' : 'light')
+      return next
+    })
+  }
 
   useEffect(() => {
-    return connectDashboardWS(
-      () => setRefreshSignal((s) => s + 1),
-      (connected) => setWsConnected(connected),
-    )
+    const ws = connectDashboardWS(() => {
+      setRefreshSignal((s) => s + 1)
+    })
+    if (!ws) return
+    ws.onopen = () => setWsConnected(true)
+    ws.onclose = () => setWsConnected(false)
+    return () => {
+      if (typeof ws.close === 'function') ws.close()
+    }
   }, [])
 
-  const currentNav = NAV_ITEMS.find((n) => n.id === activeTab)
+  const activeItem = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0]
+
+  const renderTabButtons = (groupKey, tabs) => (
+    <div className="inline-flex bg-white p-1 rounded-xl border border-slate-200 shadow-sm mb-5">
+      {tabs.map((t) => {
+        const isActive = subTab[groupKey] === t.id
+        return (
+          <button
+            key={t.id}
+            onClick={() => setSubTab((prev) => ({ ...prev, [groupKey]: t.id }))}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+              isActive ? 'bg-teal-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {t.label}
+          </button>
+        )
+      })}
+    </div>
+  )
 
   return (
-    <div className="min-h-screen flex">
-      <aside className="w-68 bg-gradient-to-b from-[#0A1828] via-[#0d2137] to-[#081320] text-white flex flex-col shrink-0 shadow-2xl border-r border-[#BFA181]/20">
-        <div className="p-5 border-b border-[#BFA181]/20 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#178582] to-[#0f5e5c] border border-[#BFA181]/50 flex items-center justify-center text-[#BFA181] med-icon-3d">
+    <div className={`h-screen overflow-hidden flex bg-slate-50 ${darkMode ? 'dark-theme' : ''}`}>
+      <aside className="w-64 bg-slate-900 text-slate-200 flex flex-col shrink-0">
+        <div className="p-5 border-b border-slate-800 flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-lg bg-teal-500 flex items-center justify-center text-white">
             <Activity className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="font-bold text-white tracking-tight leading-tight">MediDesk</h1>
-            <p className="text-[11px] text-[#BFA181] font-medium">Official Hospital Portal</p>
+            <h1 className="font-bold text-white leading-tight">MediDesk</h1>
+            <p className="text-[11px] text-slate-400">Official Hospital Portal</p>
           </div>
         </div>
 
-        <nav className="flex-1 p-3.5 space-y-1.5 overflow-y-auto">
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon
             const active = activeTab === item.id
@@ -95,10 +109,8 @@ export default function App() {
               <button
                 key={item.id}
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
-                  active
-                    ? 'bg-gradient-to-r from-[#178582] to-[#126b68] text-white font-semibold shadow-lg shadow-[#178582]/35 border border-[#BFA181]/40 translate-x-0.5'
-                    : 'text-slate-300 hover:bg-white/5 hover:text-[#BFA181]'
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition ${
+                  active ? 'bg-teal-600 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
@@ -108,70 +120,76 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-4 m-3 rounded-xl bg-white/5 border border-[#BFA181]/25 text-xs space-y-1.5 backdrop-blur">
-          <div className="flex items-center justify-between text-slate-200">
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <Wifi className={`w-3.5 h-3.5 ${wsConnected ? 'text-[#178582]' : 'text-[#BFA181] animate-pulse'}`} />
-              {wsConnected ? 'Live Sync Active' : 'Reconnecting...'}
+        <div className="p-4 border-t border-slate-800 text-xs space-y-2.5">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition"
+          >
+            <span className="inline-flex items-center gap-2">
+              {darkMode ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-slate-300" />}
+              {darkMode ? 'White Theme' : 'Black Theme'}
+            </span>
+          </button>
+          <div className="flex items-center justify-between text-slate-400">
+            <span className="inline-flex items-center gap-1.5">
+              <Wifi className={`w-3.5 h-3.5 ${wsConnected ? 'text-emerald-400' : 'text-slate-500'}`} />
+              {wsConnected ? 'Live Sync Active' : 'Connecting...'}
             </span>
           </div>
-          <p className="font-semibold text-[#BFA181] flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-[#178582]" /> Hospital Admin
-          </p>
+          <p className="font-semibold text-white">Hospital Admin</p>
         </div>
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="px-6 py-3.5 bg-white/90 backdrop-blur-md border-b border-[#0A1828]/10 flex items-center justify-between sticky top-0 z-20">
+        <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
           <div>
-            <h2 className="text-base font-bold text-[#0A1828] tracking-tight">{currentNav?.label}</h2>
-            <p className="text-xs text-[#0A1828]/60">MediDesk Hospital Management & Agentic AI Platform</p>
+            <h2 className="text-lg font-semibold text-slate-900">{activeItem.label}</h2>
+            <p className="text-xs text-slate-500">MediDesk Hospital Management & Agentic AI Platform</p>
           </div>
-          <div className="flex items-center gap-2.5">
-            <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${
+          <span
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
               wsConnected
-                ? 'bg-[#178582]/10 text-[#0A1828] border-[#178582]/40'
-                : 'bg-[#BFA181]/15 text-[#0A1828] border-[#BFA181]'
-            }`}>
-              <span className={`w-2 h-2 rounded-full ${wsConnected ? 'bg-[#178582]' : 'bg-[#BFA181] animate-pulse'}`} />
-              {wsConnected ? 'Real-Time Connected' : 'Syncing...'}
-            </span>
-          </div>
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-slate-100 text-slate-500 border-slate-200'
+            }`}
+          >
+            <span className={`w-2 h-2 rounded-full ${wsConnected ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+            {wsConnected ? 'Real-Time Connected' : 'Connecting...'}
+          </span>
         </header>
 
         <main className="flex-1 p-6 overflow-y-auto">
+          <div className="max-w-7xl mx-auto">
           {activeTab === 'overview' && <OverviewPage onNavigate={setActiveTab} refreshSignal={refreshSignal} />}
           {activeTab === 'appointments' && <AppointmentsPage refreshSignal={refreshSignal} />}
           {activeTab === 'doctors' && <DoctorsPage />}
           {activeTab === 'schedules' && <SchedulesPage />}
           {activeTab === 'patients_payments' && (
             <div>
-              <SubTabBar
-                tabs={[{ id: 'patients', label: 'Patients' }, { id: 'payments', label: 'Fees & Payments' }]}
-                active={subTab.patients_payments}
-                onChange={(id) => setSubTab((s) => ({ ...s, patients_payments: id }))}
-              />
-              {subTab.patients_payments === 'patients' ? <PatientsPage key={refreshSignal} /> : <PaymentsPage key={refreshSignal} />}
+              {renderTabButtons('patients_payments', [
+                { id: 'patients', label: 'Patients Directory' },
+                { id: 'payments', label: 'Fees & Payments' },
+              ])}
+              {subTab.patients_payments === 'patients' ? <PatientsPage /> : <PaymentsPage />}
             </div>
           )}
-          {activeTab === 'analytics' && <AnalyticsPage key={refreshSignal} />}
+          {activeTab === 'analytics' && <AnalyticsPage />}
           {activeTab === 'hospital_rules' && (
             <div>
-              <SubTabBar
-                tabs={[{ id: 'hospital', label: 'Hospital Information' }, { id: 'rules', label: 'Booking & Cancellation Rules' }]}
-                active={subTab.hospital_rules}
-                onChange={(id) => setSubTab((s) => ({ ...s, hospital_rules: id }))}
-              />
+              {renderTabButtons('hospital_rules', [
+                { id: 'hospital', label: 'Hospital Information' },
+                { id: 'rules', label: 'Booking & Cancellation Rules' },
+              ])}
               {subTab.hospital_rules === 'hospital' ? <HospitalInfoPage /> : <RulesPage />}
             </div>
           )}
           {activeTab === 'ai_bot' && (
             <div>
-              <SubTabBar
-                tabs={[{ id: 'telegram', label: 'Telegram Bot Simulator' }, { id: 'knowledge', label: 'AI Knowledge Base (RAG)' }]}
-                active={subTab.ai_bot}
-                onChange={(id) => setSubTab((s) => ({ ...s, ai_bot: id }))}
-              />
+              {renderTabButtons('ai_bot', [
+                { id: 'telegram', label: 'Telegram Bot Simulator' },
+                { id: 'knowledge', label: 'AI Knowledge Base (RAG)' },
+              ])}
               {subTab.ai_bot === 'telegram' ? (
                 <TelegramPage onBooked={() => setRefreshSignal((s) => s + 1)} />
               ) : (
@@ -179,6 +197,7 @@ export default function App() {
               )}
             </div>
           )}
+          </div>
         </main>
       </div>
     </div>

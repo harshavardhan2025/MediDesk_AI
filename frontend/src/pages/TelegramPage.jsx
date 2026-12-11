@@ -26,15 +26,14 @@ export default function TelegramPage({ onBooked }) {
 
   const sendText = async (userText) => {
     if (!userText.trim() || sending) return
-    // Clear buttons from previous messages so each button group is single-use
-    setMessages((prev) => [...prev.map((m) => ({ ...m, buttons: [] })), { role: 'user', message: userText }])
+    setMessages((prev) => [...prev, { role: 'user', message: userText }])
     setSending(true)
     try {
       const res = await apiFetch('/api/telegram/simulate', {
         method: 'POST',
         body: JSON.stringify({ telegram_id: 'sim_user_1001', username: 'rahul_sharma', first_name: 'Rahul', message: userText }),
       })
-      setMessages((prev) => [...prev, { role: 'assistant', message: res.reply, intent: res.intent, buttons: res.metadata?.buttons || [] }])
+      setMessages((prev) => [...prev, { role: 'assistant', message: res.reply, intent: res.intent }])
       loadHistory()
       if (res.metadata?.step === 'booked' && onBooked) onBooked()
     } finally {
@@ -56,7 +55,7 @@ export default function TelegramPage({ onBooked }) {
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col h-[580px]">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-[580px]">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5">
             <Bot className="w-5 h-5 text-teal-600" />
@@ -78,40 +77,45 @@ export default function TelegramPage({ onBooked }) {
         </div>
         <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50">
           {messages.map((m, idx) => (
-            <div key={idx} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
-              <div className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-sm whitespace-pre-line ${m.role === 'user' ? 'bg-[#178582] text-white rounded-br-sm' : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'}`}>
+            <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <div
+                className={`max-w-[82%] px-4 py-2.5 rounded-2xl text-sm whitespace-pre-line shadow-sm ${
+                  m.role === 'user'
+                    ? 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white rounded-br-sm'
+                    : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
+                }`}
+              >
                 {m.message}
               </div>
-              {m.buttons && m.buttons.length > 0 && (
-                <div className="mt-2 space-y-1.5 max-w-[85%]">
-                  {m.buttons.map((row, rIdx) => (
-                    <div key={rIdx} className="flex flex-wrap gap-1.5">
-                      {row.map((btn, bIdx) => (
-                        <button
-                          key={bIdx}
-                          type="button"
-                          onClick={() => sendText(btn.callback_data)}
-                          className="px-3 py-1.5 text-xs font-medium bg-white border border-[#178582]/40 text-[#0A1828] hover:bg-[#178582] hover:text-white rounded-lg shadow-sm transition"
-                        >
-                          {btn.text}
-                        </button>
-                      ))}
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           ))}
+          <div className="flex flex-wrap gap-2 pt-1">
+            {[
+              { label: 'Book Appointment', text: 'Book an appointment' },
+              { label: 'Find Doctors', text: 'List available doctors' },
+              { label: 'My Appointments', text: 'Check my appointment status' },
+              { label: 'Cancel Appointment', text: 'Cancel my appointment' },
+            ].map((btn) => (
+              <button
+                key={btn.label}
+                type="button"
+                onClick={() => sendText(btn.text)}
+                className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 hover:border-teal-500 hover:text-teal-700 rounded-xl shadow-xs transition"
+              >
+                {btn.label}
+              </button>
+            ))}
+          </div>
         </div>
         <form onSubmit={sendMessage} className="p-3 border-t border-slate-200 flex gap-2">
           <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Type a Telegram message..." className="flex-1 px-3 py-2 border rounded-lg text-sm border-slate-300" />
-          <button type="submit" disabled={sending} className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-medium inline-flex items-center gap-1.5 disabled:opacity-50">
+          <button type="submit" disabled={sending} className="px-4 py-2 bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white rounded-lg text-sm font-medium inline-flex items-center gap-1.5 disabled:opacity-50">
             <Send className="w-4 h-4" /> Send
           </button>
         </form>
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col h-[560px]">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-[580px]">
         <div className="px-5 py-4 border-b border-slate-200">
           <h3 className="text-sm font-semibold text-slate-900">Runtime Chat Session (In-Memory Only)</h3>
           <p className="text-xs text-slate-500">Chats are not stored in the database — only confirmed bookings, Telegram ID & patient details (Name, Age, Gender, City) are saved</p>

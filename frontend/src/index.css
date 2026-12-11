@@ -1,87 +1,116 @@
 @import "tailwindcss";
 
-:root {
-  --md-navy: #0A1828;
-  --md-turquoise: #178582;
-  --md-gold: #BFA181;
+html {
+  font-size: 14px;
 }
 
 body {
   font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background:
-    radial-gradient(circle at 12% 10%, rgba(23, 133, 130, 0.09), transparent 40%),
-    radial-gradient(circle at 88% 88%, rgba(191, 161, 129, 0.12), transparent 42%),
-    #f3f6f9;
-  color: #0A1828;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
 }
 
-/* Official 3D elevated card styling */
-.med-card-3d,
-main .bg-white.rounded-xl.border,
-main .bg-white.rounded-2xl {
-  background: linear-gradient(180deg, #ffffff 0%, #fbfcfd 100%);
-  border: 1px solid rgba(10, 24, 40, 0.12);
-  box-shadow:
-    0 1px 0 0 rgba(255, 255, 255, 0.95) inset,
-    0 12px 26px -10px rgba(10, 24, 40, 0.16),
-    0 4px 8px -4px rgba(10, 24, 40, 0.06);
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+.dark-theme {
+  background-color: #09090b;
+  color: #f4f4f5;
 }
 
-.med-kpi-3d:hover {
-  transform: translateY(-3px);
-  border-color: rgba(23, 133, 130, 0.55);
-  box-shadow:
-    0 1px 0 0 rgba(255, 255, 255, 0.95) inset,
-    0 18px 32px -12px rgba(23, 133, 130, 0.25),
-    0 6px 12px -4px rgba(10, 24, 40, 0.12);
+.dark-theme main,
+.dark-theme header {
+  background-color: #09090b !important;
+  color: #f4f4f5;
 }
 
-/* 3D tactile primary buttons (#178582 Turquoise with #BFA181 subtle highlight) */
-main button[type="submit"],
-main button.bg-teal-600 {
-  background: linear-gradient(135deg, #178582 0%, #0f6260 100%) !important;
-  color: #ffffff !important;
-  font-weight: 600;
-  border: 1px solid rgba(191, 161, 129, 0.4);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.25) inset,
-    0 8px 16px -4px rgba(23, 133, 130, 0.42);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+.dark-theme .bg-white {
+  background-color: #18181b !important;
+  color: #f4f4f5 !important;
 }
 
-main button[type="submit"]:hover,
-main button.bg-teal-600:hover {
-  transform: translateY(-1px);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.32) inset,
-    0 12px 20px -4px rgba(23, 133, 130, 0.55);
+.dark-theme .bg-slate-50,
+.dark-theme .bg-slate-100 {
+  background-color: #27272a !important;
+  color: #e4e4e7 !important;
 }
 
-main button[type="submit"]:active,
-main button.bg-teal-600:active {
-  transform: translateY(1px);
+.dark-theme .hover\:bg-slate-50:hover,
+.dark-theme .hover\:bg-slate-100:hover,
+.dark-theme .hover\:bg-slate-200:hover {
+  background-color: #3f3f46 !important;
 }
 
-/* 3D icon badge */
-.med-icon-3d {
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.35) inset,
-    0 8px 16px -6px rgba(10, 24, 40, 0.38);
+.dark-theme .border-slate-200,
+.dark-theme .border-slate-100,
+.dark-theme .border-slate-300 {
+  border-color: #3f3f46 !important;
 }
 
-/* Sleek scrollbar */
-::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+.dark-theme .text-slate-900,
+.dark-theme .text-slate-800 {
+  color: #fafafa !important;
 }
-::-webkit-scrollbar-track {
-  background: transparent;
+
+.dark-theme .text-slate-700,
+.dark-theme .text-slate-600,
+.dark-theme .text-slate-500,
+.dark-theme .text-slate-400 {
+  color: #d4d4d8 !important;
 }
-::-webkit-scrollbar-thumb {
-  background: rgba(10, 24, 40, 0.25);
-  border-radius: 999px;
+
+.dark-theme .text-emerald-700,
+.dark-theme .text-emerald-800 {
+  color: #34d399 !important;
 }
-::-webkit-scrollbar-thumb:hover {
-  background: #178582;
+
+.dark-theme .text-rose-700,
+.dark-theme .text-rose-600,
+.dark-theme .text-rose-900 {
+  color: #fb7185 !important;
+}
+
+.dark-theme .text-indigo-700,
+.dark-theme .text-indigo-600 {
+  color: #818cf8 !important;
+}
+
+.dark-theme .text-teal-700,
+.dark-theme .text-teal-800,
+.dark-theme .text-teal-600 {
+  color: #2dd4bf !important;
+}
+
+.dark-theme .text-amber-700,
+.dark-theme .text-amber-900 {
+  color: #fbbf24 !important;
+}
+
+.dark-theme .bg-emerald-50,
+.dark-theme .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.15) !important;
+}
+
+.dark-theme .bg-rose-50,
+.dark-theme .bg-rose-100 {
+  background-color: rgba(244, 63, 94, 0.15) !important;
+}
+
+.dark-theme .bg-amber-50,
+.dark-theme .bg-amber-50\/70 {
+  background-color: rgba(245, 158, 11, 0.15) !important;
+}
+
+.dark-theme .bg-teal-50 {
+  background-color: rgba(20, 184, 166, 0.15) !important;
+}
+
+.dark-theme .bg-indigo-50 {
+  background-color: rgba(99, 102, 241, 0.15) !important;
+}
+
+.dark-theme input,
+.dark-theme select,
+.dark-theme textarea {
+  background-color: #18181b;
+  color: #fafafa;
+  border-color: #3f3f46;
+  color-scheme: dark;
 }
