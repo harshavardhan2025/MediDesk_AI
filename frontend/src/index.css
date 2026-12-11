@@ -26,6 +26,18 @@ body {
   color: #f4f4f5 !important;
 }
 
+.dark-theme .bg-white p,
+.dark-theme .bg-white span,
+.dark-theme .bg-white div,
+.dark-theme .bg-white h1,
+.dark-theme .bg-white h2,
+.dark-theme .bg-white h3,
+.dark-theme .bg-white h4,
+.dark-theme .bg-white td,
+.dark-theme .bg-white th {
+  color: #f4f4f5;
+}
+
 .dark-theme .bg-slate-50,
 .dark-theme .bg-slate-100 {
   background-color: #27272a !important;
