@@ -92,7 +92,7 @@ export default function TelegramPage({ onBooked }) {
           <div className="flex flex-wrap gap-2 pt-1">
             {[
               { label: 'Book Appointment', text: 'Book an appointment' },
-              { label: 'Show Doctors', text: 'Show doctors' },
+              { label: 'Hospital Timings', text: 'Hospital open timings' },
               { label: 'My Appointments', text: 'Check my appointment status' },
               { label: 'Cancel Appointment', text: 'Cancel my appointment' },
             ].map((btn) => (
