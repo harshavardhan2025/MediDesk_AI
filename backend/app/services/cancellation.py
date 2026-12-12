@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 from typing import Optional
+from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -21,7 +22,7 @@ def request_cancellation(
     now_dt: Optional[datetime] = None,
 ) -> dict:
     """Process a patient cancellation request using hospital's configurable cutoff policy."""
-    now_dt = now_dt or datetime.now()
+    now_dt = now_dt or datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
     appt = db.query(Appointment).filter(Appointment.id == appointment_id).first()
     if not appt:
         raise BookingError("Appointment not found.", 404)

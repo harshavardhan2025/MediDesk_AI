@@ -86,6 +86,9 @@ def get_current_staff(
         except Exception:
             pass
 
+    if settings.REQUIRE_ADMIN_AUTH:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+
     # Single-admin mode: default to the primary Hospital Admin without requiring login
     admin = db.query(StaffUser).filter(StaffUser.role == "admin", StaffUser.is_active.is_(True)).first()
     if not admin:

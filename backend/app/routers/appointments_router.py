@@ -279,6 +279,9 @@ def list_patients(
         appt_counts[a.patient_id] = appt_counts.get(a.patient_id, 0) + 1
 
     can_decrypt = reveal_sensitive and staff.role in ("admin", "receptionist", "doctor")
+    if can_decrypt:
+        record_audit_log(db, "patient_records_accessed", "patient", "bulk", staff.id, {"count": len(rows)})
+        db.commit()
     return [
         {
             "id": p.id,

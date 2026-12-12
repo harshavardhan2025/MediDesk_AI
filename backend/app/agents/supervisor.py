@@ -42,11 +42,20 @@ def get_runtime_chat_history(telegram_id: Optional[str] = None, limit: int = 100
     return list(reversed(rows[-limit:]))
 
 
-def _append_runtime_chat(telegram_id: str, role: str, message: str, intent: Optional[str] = None, metadata: Optional[dict] = None) -> None:
+def _append_runtime_chat(
+    telegram_id: str,
+    role: str,
+    message: str,
+    intent: Optional[str] = None,
+    metadata: Optional[dict] = None,
+    display_name: Optional[str] = None,
+) -> None:
+    masked = f"***{telegram_id[-4:]}" if len(telegram_id) >= 4 else "***"
     _RUNTIME_CHAT_HISTORY.append(
         {
             "id": len(_RUNTIME_CHAT_HISTORY) + 1,
-            "telegram_id": telegram_id,
+            "telegram_id": masked,
+            "display_name": display_name or ("MediDesk Bot" if role == "assistant" else "Patient"),
             "role": role,
             "message": message,
             "intent": intent,
@@ -431,7 +440,10 @@ def _classify_intent(message: str, session: dict[str, Any], extracted: Optional[
         return "rag"
     if any(w in low.split() for w in SYMPTOM_WORDS):
         return "book"
-    if any(w in low for w in ["book", "appointment", "doctor", "slot", "schedule", "consult", "cardio", "ortho", "pediatric", "derma", "medicine", "general"]):
+    if any(w in low for w in ["book", "appointment", "doctor", "doctors", "list", "available", "specialist", "slot", "schedule", "consult", "cardio", "ortho", "pediatric", "derma", "medicine", "general"]):
+        if "list" in low or "available doctors" in low:
+            session.pop("doctor_id", None)
+            session.pop("department_id", None)
         return "book"
     return "smalltalk"
 
@@ -510,7 +522,7 @@ def run_agent_turn(
 ) -> dict[str, Any]:
     """Execute one LangGraph supervisor turn using runtime memory only (no chat stored in DB)."""
     session = _USER_SESSIONS.setdefault(telegram_id, {})
-    _append_runtime_chat(telegram_id, "user", message)
+    _append_runtime_chat(telegram_id, "user", message, display_name=first_name or username or "Patient")
 
     def supervisor_node(state: AgentState) -> AgentState:
         doctors = db.query(Doctor).filter(Doctor.is_active.is_(True)).all()
@@ -974,7 +986,7 @@ def run_agent_turn(
     intent = result.get("intent", "general")
     metadata = result.get("metadata", {})
 
-    _append_runtime_chat(telegram_id, "assistant", reply_text, intent=intent, metadata=metadata)
+    _append_runtime_chat(telegram_id, "assistant", reply_text, intent=intent, metadata=metadata, display_name="MediDesk Bot")
 
     return {
         "telegram_id": telegram_id,

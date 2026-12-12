@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str = "medidesk-dev-secret-change-in-production-32bytes"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 720
+    REQUIRE_ADMIN_AUTH: bool = False
+    TIMEZONE: str = "Asia/Kolkata"
     ENCRYPTION_KEY: str = ""  # Optional base64 Fernet key; auto-derived from JWT_SECRET_KEY if empty
 
     GROQ_API_KEY: str = ""

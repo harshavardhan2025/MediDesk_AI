@@ -233,7 +233,7 @@ def test_rag_and_telegram_simulator_booking(client, db_session):
 
     monday_str = _next_weekday(0).isoformat()
     assert client.post("/api/telegram/simulate", json={"telegram_id": "tg_doc_1", "first_name": "Rohan", "message": monday_str}).status_code == 200
-    assert client.post("/api/telegram/simulate", json={"telegram_id": "tg_doc_1", "first_name": "Rohan", "message": "09:20"}).status_code == 200
+    assert client.post("/api/telegram/simulate", json={"telegram_id": "tg_doc_1", "first_name": "Rohan", "message": "09:40"}).status_code == 200
     s1 = client.post("/api/telegram/simulate", json={"telegram_id": "tg_doc_1", "first_name": "Rohan", "message": "Harsha"})
     assert "Name: Harsha" in s1.json()["reply"] and "Age" in s1.json()["reply"]
     s2 = client.post("/api/telegram/simulate", json={"telegram_id": "tg_doc_1", "first_name": "Rohan", "message": "20"})
