@@ -528,7 +528,13 @@ def run_agent_turn(
         doctors = db.query(Doctor).filter(Doctor.is_active.is_(True)).all()
         depts = db.query(Department).filter(Department.is_active.is_(True)).all()
         extracted = _extract_chat_entities(state["message"], session, doctors, depts)
-        intent = _classify_intent(state["message"], session, extracted=extracted)
+        low_msg = state["message"].lower()
+        if any(w in low_msg for w in ["show", "list", "lsit", "available"]) and any(w in low_msg for w in ["doc", "doctor", "doctors", "docs"]):
+            session.pop("doctor_id", None)
+            session.pop("department_id", None)
+            intent = "book"
+        else:
+            intent = _classify_intent(state["message"], session, extracted=extracted)
         return {**state, "intent": intent, "extracted": extracted}
 
     def route_from_supervisor(state: AgentState) -> str:
