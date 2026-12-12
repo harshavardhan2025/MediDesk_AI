@@ -440,8 +440,8 @@ def _classify_intent(message: str, session: dict[str, Any], extracted: Optional[
         return "rag"
     if any(w in low.split() for w in SYMPTOM_WORDS):
         return "book"
-    if any(w in low for w in ["book", "appointment", "doctor", "doctors", "list", "available", "specialist", "slot", "schedule", "consult", "cardio", "ortho", "pediatric", "derma", "medicine", "general"]):
-        if "list" in low or "available doctors" in low:
+    if any(w in low for w in ["book", "appointment", "doctor", "doctors", "doc", "docs", "list", "lsit", "available", "specialist", "slot", "schedule", "consult", "cardio", "ortho", "pediatric", "derma", "medicine", "general"]):
+        if "list" in low or "lsit" in low or "available" in low:
             session.pop("doctor_id", None)
             session.pop("department_id", None)
         return "book"
