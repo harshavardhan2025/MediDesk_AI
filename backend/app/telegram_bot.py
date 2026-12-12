@@ -10,19 +10,32 @@ from app.ws import ws_manager
 logger = logging.getLogger(__name__)
 
 
-def _build_keyboard(metadata: dict | None) -> InlineKeyboardMarkup | None:
-    rows = (metadata or {}).get("buttons") or []
-    if not rows:
+async def start_cmd(update: Update, _context: ContextTypes.DEFAULT_TYPE):
+    if not update.message:
+        return
+    await update.message.reply_text(
+        "Welcome to MediDesk Hospital AI Assistant!\n"
+        "You can:\n"
+        "- Say 'Book an appointment' or 'List doctors' to see doctors, fees, and real-time slots\n"
+        "- Say 'Cancel appointment' to cancel or request cancellation\n"
+        "- Ask about hospital visiting hours, facilities, insurance, or policies"
+    )
+
+
+def _build_markup(res: dict):
+    buttons = res.get("metadata", {}).get("buttons") or []
+    if not buttons:
         return None
-    keyboard = [
-        [InlineKeyboardButton(btn["text"], callback_data=btn["callback_data"][:64]) for btn in row]
-        for row in rows
-        if row
-    ]
-    return InlineKeyboardMarkup(keyboard) if keyboard else None
+    return InlineKeyboardMarkup(
+        [[InlineKeyboardButton(b["text"], callback_data=b["callback_data"]) for b in row] for row in buttons]
+    )
 
 
-def _run_turn_for_telegram(user, text: str) -> dict:
+async def handle_message(update: Update, _context: ContextTypes.DEFAULT_TYPE):
+    if not update.message or not update.message.text or not update.effective_user:
+        return
+
+    user = update.effective_user
     db = SessionLocal()
     try:
         def _notify_ws(appt):
@@ -31,57 +44,53 @@ def _run_turn_for_telegram(user, text: str) -> dict:
                 {"id": appt.id, "token_number": appt.token_number, "source": "telegram"},
             )
 
-        return run_agent_turn(
+        res = run_agent_turn(
             db=db,
             telegram_id=str(user.id),
             username=user.username or "",
             first_name=user.first_name or "Patient",
-            message=text,
+            message=update.message.text,
             on_booking_created=_notify_ws,
         )
+        markup = _build_markup(res)
+        try:
+            await update.message.reply_text(res["reply"], parse_mode="Markdown", reply_markup=markup)
+        except Exception:
+            await update.message.reply_text(res["reply"], reply_markup=markup)
     finally:
         db.close()
 
 
-async def start_cmd(update: Update, _context: ContextTypes.DEFAULT_TYPE):
-    if not update.message or not update.effective_user:
-        return
-    res = _run_turn_for_telegram(update.effective_user, "/start")
-    await update.message.reply_text(res["reply"], reply_markup=_build_keyboard(res.get("metadata")))
-
-
-async def handle_message(update: Update, _context: ContextTypes.DEFAULT_TYPE):
-    if not update.message or not update.message.text or not update.effective_user:
-        return
-    res = _run_turn_for_telegram(update.effective_user, update.message.text)
-    await update.message.reply_text(res["reply"], reply_markup=_build_keyboard(res.get("metadata")))
-
-
-_HANDLED_CALLBACK_MESSAGES: set[tuple[int, int]] = set()
-
-
 async def handle_callback(update: Update, _context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    if not query or not query.data or not update.effective_user:
+    if not query or not query.data or not query.from_user:
         return
     await query.answer()
+    user = query.from_user
+    db = SessionLocal()
+    try:
+        def _notify_ws(appt):
+            ws_manager.broadcast_sync(
+                "appointment_created",
+                {"id": appt.id, "token_number": appt.token_number, "source": "telegram"},
+            )
 
-    # Ensure an inline keyboard message can only be triggered once
-    if query.message:
-        msg_key = (query.message.chat_id, query.message.message_id)
-        if msg_key in _HANDLED_CALLBACK_MESSAGES:
-            return
-        _HANDLED_CALLBACK_MESSAGES.add(msg_key)
-        if len(_HANDLED_CALLBACK_MESSAGES) > 1000:
-            _HANDLED_CALLBACK_MESSAGES.clear()
-        try:
-            await query.edit_message_reply_markup(reply_markup=None)
-        except Exception:
-            pass
-
-    res = _run_turn_for_telegram(update.effective_user, query.data)
-    if query.message:
-        await query.message.reply_text(res["reply"], reply_markup=_build_keyboard(res.get("metadata")))
+        res = run_agent_turn(
+            db=db,
+            telegram_id=str(user.id),
+            username=user.username or "",
+            first_name=user.first_name or "Patient",
+            message=query.data,
+            on_booking_created=_notify_ws,
+        )
+        markup = _build_markup(res)
+        if query.message:
+            try:
+                await query.message.reply_text(res["reply"], parse_mode="Markdown", reply_markup=markup)
+            except Exception:
+                await query.message.reply_text(res["reply"], reply_markup=markup)
+    finally:
+        db.close()
 
 
 def build_telegram_application() -> Application | None:
