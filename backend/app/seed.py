@@ -16,7 +16,7 @@ from app.models import (
     StaffUser,
 )
 from app.security import encrypt_text, hash_password
-from app.services.rag import index_knowledge_document
+from app.services.rag import index_knowledge_document, sync_doctors_to_rag
 
 
 def seed_database(db: Session) -> None:
@@ -322,3 +322,4 @@ def seed_database(db: Session) -> None:
 
     for doc in docs:
         index_knowledge_document(db, doc)
+    sync_doctors_to_rag(db, hospital.id)

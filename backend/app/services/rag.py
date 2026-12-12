@@ -8,7 +8,7 @@ import numpy as np
 from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
-from app.models import KnowledgeChunk, KnowledgeDocument
+from app.models import Department, Doctor, KnowledgeChunk, KnowledgeDocument
 
 EMBED_DIM = 128
 
@@ -133,3 +133,52 @@ def search_knowledge_base(db: Session, query: str, top_k: int = 4, category: Opt
 
     results.sort(key=lambda x: x["score"], reverse=True)
     return results[:top_k]
+
+
+def sync_doctors_to_rag(db: Session, hospital_id: int) -> int:
+    """Keep an approved RAG document synced with currently active doctors; inactive doctors are excluded."""
+    active_docs = (
+        db.query(Doctor)
+        .filter(Doctor.hospital_id == hospital_id, Doctor.is_active.is_(True))
+        .order_by(Doctor.name.asc())
+        .all()
+    )
+    dept_map = {d.id: d.name for d in db.query(Department).all()}
+
+    if active_docs:
+        lines = [
+            f"- {d.name} ({d.specialization}, {dept_map.get(d.department_id, 'General')}, {d.qualification}, "
+            f"{d.experience_years} yrs exp) — Consultation Fee: ₹{int(d.consultation_fee)}, "
+            f"Follow-up Fee: ₹{int(d.follow_up_fee)}, Slot: {d.appointment_duration_mins} mins."
+            for d in active_docs
+        ]
+        content = "Active Doctors & Consultation Fees:\n" + "\n".join(lines)
+    else:
+        content = "No active doctors are currently listed."
+
+    kb_doc = (
+        db.query(KnowledgeDocument)
+        .filter(
+            KnowledgeDocument.hospital_id == hospital_id,
+            KnowledgeDocument.title == "Active Doctors & Consultation Fees Directory",
+        )
+        .first()
+    )
+    if not kb_doc:
+        kb_doc = KnowledgeDocument(
+            hospital_id=hospital_id,
+            title="Active Doctors & Consultation Fees Directory",
+            category="Doctors",
+            source_type="system_sync",
+            content_text=content,
+            status="approved",
+        )
+        db.add(kb_doc)
+        db.commit()
+        db.refresh(kb_doc)
+    else:
+        kb_doc.content_text = content
+        kb_doc.status = "approved"
+        db.commit()
+
+    return index_knowledge_document(db, kb_doc)

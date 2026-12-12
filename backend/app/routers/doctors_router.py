@@ -25,6 +25,7 @@ from app.schemas import (
     ScheduleOverrideCreate,
 )
 from app.security import record_audit_log, require_roles
+from app.services.rag import sync_doctors_to_rag
 from app.services.scheduling import flag_affected_appointments, get_doctor_slots_for_date
 
 router = APIRouter(prefix="/api/doctors", tags=["Doctors & Schedules"])
@@ -116,6 +117,7 @@ def create_doctor(
 
     record_audit_log(db, "doctor_created", "doctor", str(doc.id), staff.id, {"name": doc.name})
     db.commit()
+    sync_doctors_to_rag(db, doc.hospital_id)
     db.refresh(doc)
     dept_map = {d.id: d.name for d in db.query(Department).all()}
     return _serialize_doctor(doc, dept_map)
@@ -143,6 +145,7 @@ def update_doctor(
 
     record_audit_log(db, "doctor_updated", "doctor", str(doc.id), staff.id, {"updates": updates, "flagged_appointments": flagged_count})
     db.commit()
+    sync_doctors_to_rag(db, doc.hospital_id)
     db.refresh(doc)
     dept_map = {d.id: d.name for d in db.query(Department).all()}
     res = _serialize_doctor(doc, dept_map)
