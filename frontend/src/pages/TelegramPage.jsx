@@ -6,7 +6,7 @@ const QUICK_PROMPTS = [
   'Hello',
   'I have fever and feel weak',
   'Book Dr. Ramesh Kumar tomorrow',
-  'What are visiting hours?',
+  'Hospital open timings',
   'Check my appointment status',
 ]
 
