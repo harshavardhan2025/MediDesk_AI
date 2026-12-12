@@ -92,7 +92,7 @@ export default function TelegramPage({ onBooked }) {
           <div className="flex flex-wrap gap-2 pt-1">
             {[
               { label: 'Book Appointment', text: 'Book an appointment' },
-              { label: 'Find Doctors', text: 'List available doctors' },
+              { label: 'Show Doctors', text: 'Show doctors' },
               { label: 'My Appointments', text: 'Check my appointment status' },
               { label: 'Cancel Appointment', text: 'Cancel my appointment' },
             ].map((btn) => (
@@ -126,7 +126,7 @@ export default function TelegramPage({ onBooked }) {
               <div className="flex items-center justify-between text-slate-500">
                 <span className="font-semibold text-slate-700 inline-flex items-center gap-1">
                   {h.role === 'user' ? <User className="w-3 h-3" /> : <Bot className="w-3 h-3 text-teal-600" />}
-                  {h.role.toUpperCase()} ({h.telegram_id})
+                  {h.display_name || h.role.toUpperCase()} ({h.telegram_id})
                 </span>
                 {h.intent && <span className="px-2 py-0.5 bg-slate-100 rounded-full">{h.intent}</span>}
               </div>
