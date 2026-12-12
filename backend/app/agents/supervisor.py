@@ -566,18 +566,25 @@ def run_agent_turn(
 
         hospital = db.query(Hospital).first()
         hosp_name = hospital.name if hospital else "MediDesk General Hospital"
-        fallback = (
-            f"Hello {first_name}! Welcome to {hosp_name}.\n"
-            "I can help you book an appointment, check doctor fees & slots, view your bookings, "
-            "cancel an appointment, or answer questions about hospital timings and insurance. "
-            "How can I help you today?"
-        )
-        reply = _maybe_polish_with_groq(
-            f"You are MediDesk, the friendly AI assistant for {hosp_name}. "
-            "Reply in 2 natural sentences: greet the user warmly and briefly mention you can help with booking appointments, checking doctor slots/fees, cancellations, or hospital timings/insurance.",
-            fallback,
-            msg,
-        )
+        is_greeting = low in GREETING_WORDS or low in RESET_WORDS
+        if is_greeting:
+            fallback = (
+                f"Hello {first_name}! Welcome to {hosp_name}. "
+                "I can help you book an appointment, check doctor slots & fees, cancel a booking, "
+                "or answer questions about hospital timings and insurance. How can I help you today?"
+            )
+            instruction = (
+                f"You are MediDesk, the friendly AI assistant for {hosp_name}. "
+                "Greet the user warmly in 2 natural sentences and briefly mention you can help with booking appointments, doctor slots/fees, cancellations, or hospital timings."
+            )
+        else:
+            fallback = f"Got it! I'm {hosp_name}'s assistant—let me know if you'd like to book an appointment, check your booking, or ask about hospital services."
+            instruction = (
+                f"You are MediDesk, the friendly AI assistant for {hosp_name}. "
+                "Respond naturally to the user's message in 1-2 short sentences (do NOT repeat 'Welcome to MediDesk General Hospital'), "
+                "and if it's off-topic, politely mention you're here to help with hospital appointments and services."
+            )
+        reply = _maybe_polish_with_groq(instruction, fallback, msg)
         return {**state, "response": reply, "metadata": {"type": "smalltalk", "buttons": _main_menu_buttons()}}
         reply = f"Hello {first_name}! Welcome to {hosp_name}.\n\nHow can I assist you today?"
         return {**state, "response": reply, "metadata": {"type": "smalltalk", "buttons": _main_menu_buttons()}}
