@@ -533,6 +533,8 @@ def run_agent_turn(
             session.pop("doctor_id", None)
             session.pop("department_id", None)
             intent = "book"
+        elif any(w in low_msg for w in ["timing", "timings", "visiting", "hour", "hours", "insurance", "policy", "policies", "facility", "facilities", "emergency", "address", "holiday", "pharmacy", "lab"]):
+            intent = "rag"
         else:
             intent = _classify_intent(state["message"], session, extracted=extracted)
         return {**state, "intent": intent, "extracted": extracted}
