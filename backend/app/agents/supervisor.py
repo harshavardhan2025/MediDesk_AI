@@ -535,7 +535,7 @@ def run_agent_turn(
             intent = "book"
         elif any(w in low_msg for w in ["timing", "timings", "visiting", "hour", "hours", "insurance", "policy", "policies", "facility", "facilities", "emergency", "address", "holiday", "pharmacy", "lab"]):
             intent = "rag"
-        elif low_msg.strip() in {"status_present", "status_past"} or any(w in low_msg for w in ["show appointment", "show my appointment", "my appointment", "my appointments"]):
+        elif low_msg.strip() in {"status_present", "status_past"} or ("cancel" not in low_msg and any(w in low_msg for w in ["show appointment", "show my appointment", "my appointment", "my appointments"])):
             intent = "status"
         else:
             intent = _classify_intent(state["message"], session, extracted=extracted)
