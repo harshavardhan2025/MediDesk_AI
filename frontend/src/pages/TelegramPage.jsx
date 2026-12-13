@@ -33,7 +33,10 @@ export default function TelegramPage({ onBooked }) {
         method: 'POST',
         body: JSON.stringify({ telegram_id: 'sim_user_1001', username: 'rahul_sharma', first_name: 'Rahul', message: userText }),
       })
-      setMessages((prev) => [...prev, { role: 'assistant', message: res.reply, intent: res.intent }])
+      setMessages((prev) => [
+        ...prev,
+        { role: 'assistant', message: res.reply, intent: res.intent, buttons: res.metadata?.buttons || [] },
+      ])
       loadHistory()
       if (res.metadata?.step === 'booked' && onBooked) onBooked()
     } finally {
@@ -77,7 +80,7 @@ export default function TelegramPage({ onBooked }) {
         </div>
         <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50">
           {messages.map((m, idx) => (
-            <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            <div key={idx} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
               <div
                 className={`max-w-[82%] px-4 py-2.5 rounded-2xl text-sm whitespace-pre-line shadow-sm ${
                   m.role === 'user'
@@ -87,6 +90,20 @@ export default function TelegramPage({ onBooked }) {
               >
                 {m.message}
               </div>
+              {m.buttons && m.buttons.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mt-1.5 max-w-[85%]">
+                  {m.buttons.flat().map((b, bIdx) => (
+                    <button
+                      key={bIdx}
+                      type="button"
+                      onClick={() => sendText(b.callback_data)}
+                      className="px-2.5 py-1 text-xs font-medium bg-white border border-teal-300 text-teal-700 hover:bg-teal-50 rounded-lg shadow-xs transition"
+                    >
+                      {b.text}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
           <div className="flex flex-wrap gap-2 pt-1">
