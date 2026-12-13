@@ -600,9 +600,30 @@ def run_agent_turn(
 
         # If we are already collecting patient details after slot selection,
         # parse against prior session state first so a single-word Name isn't reused as City
+        # Allow changing slot, date, doctor, or patient fields before Confirm Booking
         if session.get("awaiting_patient_details"):
-            parsed = _parse_patient_details(msg, session)
-            session.update(parsed)
+            if any(p in low for p in ["change slot", "change time", "another slot", "different slot", "new slot"]):
+                session.pop("slot_start", None)
+                session.pop("awaiting_patient_details", None)
+                # Fall through to step 3 (show available slots)
+            elif any(p in low for p in ["change date", "another date", "different date", "new date"]):
+                session.pop("date", None)
+                session.pop("slot_start", None)
+                session.pop("awaiting_patient_details", None)
+            elif any(p in low for p in ["change doctor", "other doctor", "another doctor", "different doctor"]):
+                session.pop("doctor_id", None)
+                session.pop("date", None)
+                session.pop("slot_start", None)
+                session.pop("awaiting_patient_details", None)
+            elif any(p in low for p in ["change name", "edit name"]):
+                session.pop("patient_name", None)
+                return {**state, "response": "Sure! Please enter the updated Patient Name.", "metadata": {"step": "collect_patient_details"}}
+            elif any(p in low for p in ["change age", "edit age"]):
+                session.pop("patient_age", None)
+                return {**state, "response": "Sure! Please enter the updated Age.", "metadata": {"step": "collect_patient_details"}}
+            else:
+                parsed = _parse_patient_details(msg, session)
+                session.update(parsed)
 
         # Apply any LLM-extracted patient details for still-missing fields
         if ext.get("patient_name") and not session.get("patient_name"):
