@@ -1,6 +1,7 @@
 import re
 from datetime import date, datetime, time, timedelta
 from typing import Any, Optional, TypedDict
+from zoneinfo import ZoneInfo
 
 from langgraph.graph import END, StateGraph
 from sqlalchemy.orm import Session
@@ -17,6 +18,20 @@ from app.services.booking import BookingError, book_appointment_tx
 from app.services.cancellation import request_cancellation
 from app.services.rag import search_knowledge_base
 from app.services.scheduling import ACTIVE_APPOINTMENT_STATUSES, get_doctor_slots_for_date
+
+
+def _today() -> date:
+    return datetime.now(ZoneInfo("Asia/Kolkata")).date()
+
+
+RAG_RE = re.compile(
+    r"\b(timings?|visiting|hours?|insurance|polic(y|ies)|facilit(y|ies)|emergency|"
+    r"address|holiday|faq|parking|pharmacy|lab)\b"
+)
+EMERGENCY_RE = re.compile(
+    r"\b(chest pain|can'?t breathe|difficulty breathing|breathing problem|"
+    r"unconscious|heavy bleeding|stroke)\b"
+)
 
 
 class AgentState(TypedDict, total=False):
@@ -38,7 +53,8 @@ _RUNTIME_CHAT_HISTORY: list[dict[str, Any]] = []
 def get_runtime_chat_history(telegram_id: Optional[str] = None, limit: int = 100) -> list[dict[str, Any]]:
     rows = _RUNTIME_CHAT_HISTORY
     if telegram_id:
-        rows = [r for r in rows if r["telegram_id"] == telegram_id]
+        masked = f"***{telegram_id[-4:]}" if len(telegram_id) >= 4 else "***"
+        rows = [r for r in rows if r["telegram_id"] == masked]
     return list(reversed(rows[-limit:]))
 
 
@@ -262,7 +278,7 @@ def _recommend_doctors_for_symptoms(msg: str, doctors: list[Doctor], depts: list
     ]
 
     for words, dept_hint in keyword_dept_map:
-        if any(w in low for w in words):
+        if words & set(re.findall(r"[a-z]+", low)):
             matched = [
                 doc for doc in doctors
                 if dept_hint in dept_by_id.get(doc.department_id, "") or dept_hint in doc.specialization.lower()
@@ -523,7 +539,35 @@ def run_agent_turn(
 ) -> dict[str, Any]:
     """Execute one LangGraph supervisor turn using runtime memory only (no chat stored in DB)."""
     session = _USER_SESSIONS.setdefault(telegram_id, {})
+    message = message.strip()
+    if message.startswith("/"):
+        message = message.split()[0].split("@")[0].lower()
+    message = {"/book": "Book an appointment", "/myappointments": "My appointments"}.get(message, message)
+
     _append_runtime_chat(telegram_id, "user", message, display_name=first_name or username or "Patient")
+
+    def quick_reply(intent: str, reply: str, metadata: dict) -> dict[str, Any]:
+        _append_runtime_chat(telegram_id, "assistant", reply, intent=intent, metadata=metadata, display_name="MediDesk Bot")
+        return {"telegram_id": telegram_id, "intent": intent, "reply": reply, "metadata": metadata}
+
+    if EMERGENCY_RE.search(message.lower()):
+        hospital = db.query(Hospital).first()
+        number = hospital.emergency_contact if hospital else "108"
+        return quick_reply(
+            "emergency",
+            f"This may be an emergency. Please call {number} or 108 now, or go to the nearest emergency department.",
+            {},
+        )
+
+    if message == "Book an appointment":
+        session.clear()
+
+    if message == "confirm_booking" and not session.get("awaiting_confirmation"):
+        return quick_reply(
+            "book",
+            "This booking session has expired. Please start again.",
+            {"buttons": _main_menu_buttons()},
+        )
 
     def supervisor_node(state: AgentState) -> AgentState:
         doctors = db.query(Doctor).filter(Doctor.is_active.is_(True)).all()
