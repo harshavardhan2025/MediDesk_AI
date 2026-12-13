@@ -247,9 +247,9 @@ SYMPTOM_WORDS = {
 }
 
 
-def _recommend_doctor_for_symptoms(msg: str, doctors: list[Doctor], depts: list[Department]) -> Optional[Doctor]:
+def _recommend_doctors_for_symptoms(msg: str, doctors: list[Doctor], depts: list[Department]) -> list[Doctor]:
     if not doctors:
-        return None
+        return []
     low = msg.lower()
     dept_by_id = {d.id: d.name.lower() for d in depts}
 
@@ -263,12 +263,13 @@ def _recommend_doctor_for_symptoms(msg: str, doctors: list[Doctor], depts: list[
 
     for words, dept_hint in keyword_dept_map:
         if any(w in low for w in words):
-            for doc in doctors:
-                d_name = dept_by_id.get(doc.department_id, "")
-                if dept_hint in d_name or dept_hint in doc.specialization.lower():
-                    return doc
+            matched = [
+                doc for doc in doctors
+                if dept_hint in dept_by_id.get(doc.department_id, "") or dept_hint in doc.specialization.lower()
+            ]
+            if matched:
+                return matched
 
-    # If General Medicine isn't in DB, ask Groq (if configured) to pick best matching active doctor
     settings = get_settings()
     if settings.GROQ_API_KEY:
         try:
@@ -288,11 +289,11 @@ def _recommend_doctor_for_symptoms(msg: str, doctors: list[Doctor], depts: list[
                 picked_id = int(m.group(0))
                 for d in doctors:
                     if d.id == picked_id:
-                        return d
+                        return [d]
         except Exception:
             pass
 
-    return doctors[0]
+    return [doctors[0]]
 
 
 RESET_WORDS = {"/start", "start", "reset", "restart", "menu", "clear"}
@@ -685,7 +686,22 @@ def run_agent_turn(
         if "doctor_id" not in session:
             # Check if patient described symptoms (e.g. "I am weak", "fever")
             if any(w in re.sub(r"[^\w\s]", "", low).split() for w in SYMPTOM_WORDS):
-                rec_doc = _recommend_doctor_for_symptoms(msg, doctors, depts)
+                rec_docs = _recommend_doctors_for_symptoms(msg, doctors, depts)
+            rec_doc = rec_docs[0] if len(rec_docs) == 1 else None
+            if len(rec_docs) > 1:
+                session["department_id"] = rec_docs[0].department_id
+                doc_lines = "\n".join(
+                    f"{idx}. {d.name} ({d.specialization}, {d.experience_years} yrs) — ₹{int(d.consultation_fee)}"
+                    for idx, d in enumerate(rec_docs, start=1)
+                )
+                return {
+                    **state,
+                    "response": (
+                        f"Based on your symptoms, here are our available specialists:\n\n{doc_lines}\n\n"
+                        "Please reply with the doctor's name and your preferred date."
+                    ),
+                    "metadata": {"step": "select_doctor", "recommended_by_symptoms": True},
+                }
                 if rec_doc:
                     session["doctor_id"] = rec_doc.id
                     session["department_id"] = rec_doc.department_id
