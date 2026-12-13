@@ -242,7 +242,7 @@ FAREWELL_WORDS = {"bye", "goodbye", "see you", "cya", "exit", "quit"}
 THANKS_WORDS = {"thanks", "thank you", "thx", "ty", "ok", "okay", "cool", "great"}
 SYMPTOM_WORDS = {
     "fever", "weak", "weakness", "tired", "fatigue", "cold", "cough", "flu", "headache", "dizzy",
-    "pain", "ache", "chest", "heart", "bp", "breathing", "bone", "joint", "knee", "back", "fracture",
+    "pain", "ache", "chest", "heart", "bp", "breathing", "bone", "joint", "knee", "back", "leg", "fracture", "facture",
     "skin", "rash", "allergy", "itching", "acne", "child", "baby", "kid", "stomach", "vomit", "sick", "unwell",
 }
 
@@ -255,7 +255,7 @@ def _recommend_doctor_for_symptoms(msg: str, doctors: list[Doctor], depts: list[
 
     keyword_dept_map = [
         ({"chest", "heart", "bp", "breathing"}, "cardio"),
-        ({"bone", "joint", "knee", "back", "fracture"}, "ortho"),
+        ({"bone", "joint", "knee", "back", "leg", "fracture", "facture"}, "ortho"),
         ({"skin", "rash", "allergy", "itching", "acne"}, "derma"),
         ({"child", "baby", "kid"}, "pediat"),
         ({"fever", "weak", "weakness", "tired", "fatigue", "cold", "cough", "flu", "headache", "dizzy", "sick", "unwell", "stomach", "vomit"}, "general"),
