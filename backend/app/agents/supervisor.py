@@ -988,8 +988,8 @@ def run_agent_turn(
         hits = search_knowledge_base(db, msg, top_k=3)
         hospital = db.query(Hospital).first()
         if hits:
-            snippets = "\n".join(f"[{h['category']} - {h['title']}]: {h['content']}" for h in hits)
-            base_reply = f"Here is what I found in {hospital.name if hospital else 'our hospital'} knowledge base:\n\n{snippets}"
+            snippets = "\n".join(f"- {h['content']}" for h in hits)
+            base_reply = snippets
         else:
             hosp_info = (
                 f"{hospital.name}\nAddress: {hospital.address}\nPhone: {hospital.contact_phone}\nEmergency: {hospital.emergency_contact}"
@@ -999,7 +999,8 @@ def run_agent_turn(
             base_reply = f"I can help you book or cancel appointments, or answer hospital policy questions.\n\n{hosp_info}"
 
         polished = _maybe_polish_with_groq(
-            "You are MediDesk's hospital assistant. Answer the patient's question in 2-3 short, clear sentences using ONLY the verified RAG context below.",
+            "You are MediDesk's friendly hospital assistant. Answer the patient's question clearly and neatly in 2-4 short sentences or clean bullet points using ONLY the verified hospital facts below. "
+            "Do NOT output raw document titles, bracketed tags like [Policy - ...], or source labels. Present it cleanly for a patient.",
             base_reply,
             msg,
         )
