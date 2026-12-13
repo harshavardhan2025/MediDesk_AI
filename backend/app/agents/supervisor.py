@@ -756,7 +756,20 @@ def run_agent_turn(
             rec_docs = []
             if any(w in re.sub(r"[^\w\s]", "", low).split() for w in SYMPTOM_WORDS):
                 rec_docs = _recommend_doctors_for_symptoms(msg, doctors, depts)
-            rec_doc = rec_docs[0] if len(rec_docs) == 1 else None
+            if len(rec_docs) == 1:
+                rec_doc = rec_docs[0]
+                session["doctor_id"] = rec_doc.id
+                session["department_id"] = rec_doc.department_id
+                if "date" not in session:
+                    return {
+                        **state,
+                        "response": (
+                            f"Based on your symptoms, I recommend consulting {rec_doc.name} ({rec_doc.specialization}).\n"
+                            f"Consultation fee: ₹{int(rec_doc.consultation_fee)} (Follow-up: ₹{int(rec_doc.follow_up_fee)}).\n\n"
+                            "To book an appointment, please share your preferred date (e.g., 'today', 'tomorrow', or YYYY-MM-DD)."
+                        ),
+                        "metadata": {"step": "select_date", "doctor_id": rec_doc.id, "recommended_by_symptoms": True},
+                    }
             if len(rec_docs) > 1:
                 session["department_id"] = rec_docs[0].department_id
                 doc_lines = "\n".join(
