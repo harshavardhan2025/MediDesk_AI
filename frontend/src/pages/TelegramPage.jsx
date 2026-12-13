@@ -26,7 +26,10 @@ export default function TelegramPage({ onBooked }) {
 
   const sendText = async (userText) => {
     if (!userText.trim() || sending) return
-    setMessages((prev) => [...prev, { role: 'user', message: userText }])
+    setMessages((prev) => [
+      ...prev.map((m) => (m.buttons ? { ...m, buttons: [] } : m)),
+      { role: 'user', message: userText },
+    ])
     setSending(true)
     try {
       const res = await apiFetch('/api/telegram/simulate', {
