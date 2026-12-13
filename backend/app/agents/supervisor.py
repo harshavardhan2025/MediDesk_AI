@@ -452,7 +452,7 @@ def _main_menu_buttons() -> list[list[dict[str, str]]]:
     return [
         [
             {"text": "📅 Book Appointment", "callback_data": "Book an appointment"},
-            {"text": "🩺 Find Doctors", "callback_data": "Find doctors"},
+            {"text": "🕒 Hospital Timings", "callback_data": "Hospital open timings"},
         ],
         [
             {"text": "📋 My Appointments", "callback_data": "My appointments"},
