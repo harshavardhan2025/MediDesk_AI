@@ -66,6 +66,10 @@ async def handle_callback(update: Update, _context: ContextTypes.DEFAULT_TYPE):
     if not query or not query.data or not query.from_user:
         return
     await query.answer()
+    try:
+        await query.edit_message_reply_markup(reply_markup=None)
+    except Exception:
+        pass
     user = query.from_user
     db = SessionLocal()
     try:

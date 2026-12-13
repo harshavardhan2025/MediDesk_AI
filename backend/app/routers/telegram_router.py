@@ -66,6 +66,15 @@ async def telegram_webhook(request: Request, db: Session = Depends(get_db)):
         text = update.callback_query.data
         chat_id = update.callback_query.message.chat_id if update.callback_query.message else None
         await tg_app.bot.answer_callback_query(update.callback_query.id)
+        if chat_id and update.callback_query.message:
+            try:
+                await tg_app.bot.edit_message_reply_markup(
+                    chat_id=chat_id,
+                    message_id=update.callback_query.message.message_id,
+                    reply_markup=None,
+                )
+            except Exception:
+                pass
 
     if user and text and chat_id:
         def _notify_ws(appt):
