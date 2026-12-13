@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     ENCRYPTION_KEY: str = ""  # Optional base64 Fernet key; auto-derived from JWT_SECRET_KEY if empty
 
     GROQ_API_KEY: str = ""
-    GROQ_MODEL: str = "openai/gpt-oss-120b"
+    GROQ_MODEL: str = "openai/gpt-oss-safeguard-20b"
     TELEGRAM_BOT_TOKEN: str = ""
 
     UPLOAD_DIR: str = str(Path(__file__).resolve().parent.parent / "uploads")
