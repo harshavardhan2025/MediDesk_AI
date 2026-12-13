@@ -706,6 +706,7 @@ def run_agent_turn(
         depts = db.query(Department).filter(Department.is_active.is_(True)).all()
         if "doctor_id" not in session:
             # Check if patient described symptoms (e.g. "I am weak", "fever")
+            rec_docs = []
             if any(w in re.sub(r"[^\w\s]", "", low).split() for w in SYMPTOM_WORDS):
                 rec_docs = _recommend_doctors_for_symptoms(msg, doctors, depts)
             rec_doc = rec_docs[0] if len(rec_docs) == 1 else None
