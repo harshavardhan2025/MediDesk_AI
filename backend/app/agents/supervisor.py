@@ -489,7 +489,7 @@ def _slot_buttons(open_slots: list[str]) -> list[list[dict[str, str]]]:
 
 
 def _maybe_polish_with_groq(system_instruction: str, factual_reply: str, user_message: str) -> str:
-    llm = _get_groq_llm(temperature=0.2, max_tokens=180)
+    llm = _get_groq_llm(temperature=0.2, max_tokens=300)
     if not llm:
         return factual_reply
     try:
