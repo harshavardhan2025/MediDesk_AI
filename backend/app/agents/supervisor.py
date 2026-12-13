@@ -628,6 +628,25 @@ def run_agent_turn(
                     session["department_id"] = dep.id
                     session.pop("doctor_id", None)
 
+            wants_other = any(p in low for p in ["other doctor", "another doctor", "another docotr", "different doctor", "change doctor", "not "])
+            if wants_other:
+                excluded_id = session.pop("doctor_id", None)
+                session.pop("slot_start", None)
+                session.pop("awaiting_patient_details", None)
+                remaining = [
+                    d for d in doctors
+                    if d.id != excluded_id and not any(t in low for t in re.findall(r"[a-z]{3,}", d.name.lower().replace("dr.", "")))
+                ] or doctors
+                doc_lines = "\n".join(
+                    f"{idx}. {d.name} ({d.specialization}) — ₹{int(d.consultation_fee)}"
+                    for idx, d in enumerate(remaining, start=1)
+                )
+                return {
+                    **state,
+                    "response": f"Sure! Here are the other available doctors:\n\n{doc_lines}\n\nReply with the doctor's name and preferred date.",
+                    "metadata": {"step": "select_doctor"},
+                }
+
             doc_search = f"{low} {(ext.get('doctor_name') or '').lower()}"
             msg_tokens = set(re.findall(r"[a-z]{3,}", doc_search))
             for doc in doctors:
