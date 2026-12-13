@@ -535,6 +535,8 @@ def run_agent_turn(
             intent = "book"
         elif any(w in low_msg for w in ["timing", "timings", "visiting", "hour", "hours", "insurance", "policy", "policies", "facility", "facilities", "emergency", "address", "holiday", "pharmacy", "lab"]):
             intent = "rag"
+        elif low_msg.strip() in {"status_present", "status_past"} or any(w in low_msg for w in ["show appointment", "show my appointment", "my appointment", "my appointments"]):
+            intent = "status"
         else:
             intent = _classify_intent(state["message"], session, extracted=extracted)
         return {**state, "intent": intent, "extracted": extracted}
@@ -936,21 +938,50 @@ def run_agent_turn(
             return {**state, "response": f"Cancellation failed: {exc.message}", "metadata": {"error": exc.message}}
 
     def status_agent_node(state: AgentState) -> AgentState:
+        from zoneinfo import ZoneInfo
+
+        low = state["message"].strip().lower()
+        if low not in {"status_present", "status_past", "present", "upcoming", "past", "history"}:
+            return {
+                **state,
+                "response": "Which appointments would you like to view?",
+                "metadata": {
+                    "step": "select_status_filter",
+                    "buttons": [
+                        [
+                            {"text": "📅 Present / Upcoming", "callback_data": "status_present"},
+                            {"text": "🕘 Past Appointments", "callback_data": "status_past"},
+                        ]
+                    ],
+                },
+            }
+
+        want_past = low in {"status_past", "past", "history"}
         appts = (
             db.query(Appointment)
             .filter(Appointment.telegram_id == str(telegram_id))
             .order_by(Appointment.appointment_date.desc(), Appointment.slot_start.desc())
-            .limit(5)
             .all()
         )
-        if not appts:
-            return {**state, "response": "You have no appointments on record yet. Say 'Book an appointment' to get started."}
+        now_ist = datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+        filtered = [
+            a for a in appts
+            if (datetime.combine(a.appointment_date, a.slot_start) < now_ist) == want_past
+        ][:5]
+
+        label = "Past" if want_past else "Present / Upcoming"
+        if not filtered:
+            return {
+                **state,
+                "response": f"You have no {label.lower()} appointments on record.",
+                "metadata": {"count": 0, "buttons": _main_menu_buttons()},
+            }
         lines = []
-        for a in appts:
+        for a in filtered:
             doc = db.query(Doctor).filter(Doctor.id == a.doctor_id).first()
             doc_name = doc.name if doc else f"Doctor #{a.doctor_id}"
             lines.append(f"- {a.token_number}: {doc_name} on {a.appointment_date.isoformat()} at {a.slot_start.strftime('%H:%M')} [{a.status}]")
-        return {**state, "response": "Your recent appointments:\n" + "\n".join(lines), "metadata": {"count": len(appts)}}
+        return {**state, "response": f"Your {label} appointments:\n" + "\n".join(lines), "metadata": {"count": len(filtered)}}
 
     def knowledge_agent_node(state: AgentState) -> AgentState:
         msg = state["message"]
