@@ -602,15 +602,18 @@ def run_agent_turn(
         # parse against prior session state first so a single-word Name isn't reused as City
         # Allow changing slot, date, doctor, or patient fields before Confirm Booking
         if session.get("awaiting_patient_details"):
-            if any(p in low for p in ["change slot", "change time", "another slot", "different slot", "new slot"]):
-                session.pop("slot_start", None)
-                session.pop("awaiting_patient_details", None)
-                # Fall through to step 3 (show available slots)
-            elif any(p in low for p in ["change date", "another date", "different date", "new date"]):
+            if ("change" in low or "another" in low or "different" in low) and ("slot" in low or "time" in low or _parse_time(msg) is not None):
+                new_t = _parse_time(msg)
+                if new_t:
+                    session["slot_start"] = new_t
+                else:
+                    session.pop("slot_start", None)
+                    session.pop("awaiting_patient_details", None)
+            elif ("change" in low or "another" in low or "different" in low) and ("date" in low or "data" in low):
                 session.pop("date", None)
                 session.pop("slot_start", None)
                 session.pop("awaiting_patient_details", None)
-            elif any(p in low for p in ["change doctor", "other doctor", "another doctor", "different doctor"]):
+            elif ("change" in low or "other" in low or "another" in low or "different" in low) and ("doc" in low or "doctor" in low):
                 session.pop("doctor_id", None)
                 session.pop("date", None)
                 session.pop("slot_start", None)
