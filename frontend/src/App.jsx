@@ -56,14 +56,33 @@ export default function App() {
   }
 
   useEffect(() => {
-    const ws = connectDashboardWS(() => {
-      setRefreshSignal((s) => s + 1)
-    })
-    if (!ws) return
-    ws.onopen = () => setWsConnected(true)
-    ws.onclose = () => setWsConnected(false)
+    let ws = null
+    let retryTimer = null
+    let unmounted = false
+
+    const connect = () => {
+      if (unmounted) return
+      ws = connectDashboardWS(() => {
+        setRefreshSignal((s) => s + 1)
+      })
+      if (!ws) return
+      ws.onopen = () => setWsConnected(true)
+      ws.onclose = () => {
+        setWsConnected(false)
+        if (!unmounted) {
+          retryTimer = setTimeout(connect, 5000)
+        }
+      }
+      ws.onerror = () => {
+        if (ws && typeof ws.close === 'function') ws.close()
+      }
+    }
+
+    connect()
     return () => {
-      if (typeof ws.close === 'function') ws.close()
+      unmounted = true
+      if (retryTimer) clearTimeout(retryTimer)
+      if (ws && typeof ws.close === 'function') ws.close()
     }
   }, [])
 
