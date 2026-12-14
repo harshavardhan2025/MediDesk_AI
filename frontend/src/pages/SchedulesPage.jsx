@@ -87,11 +87,14 @@ export default function SchedulesPage() {
     setDoctors(docs)
   }
 
+  const selectedDoc = doctors.find((d) => String(d.id) === String(selectedDocId))
+
   const addLeave = async (e) => {
     e.preventDefault()
     if (!leaveForm.leave_date) return
     const res = await apiFetch(`/api/doctors/${selectedDocId}/leaves`, { method: 'POST', body: JSON.stringify(leaveForm) })
-    setMsg(`Leave added.${res.flagged_appointments ? ` ${res.flagged_appointments} appointment(s) flagged for reschedule!` : ''}`)
+    setLeaves((prev) => [...prev, { id: res.id, doctor_id: Number(selectedDocId), leave_date: res.leave_date, reason: res.reason, is_full_day: true }])
+    setMsg(`Leave added for ${selectedDoc?.name || 'doctor'}.${res.flagged_appointments ? ` ${res.flagged_appointments} appointment(s) flagged for reschedule!` : ''}`)
     setLeaveForm({ leave_date: '', reason: 'Personal Leave', is_full_day: true })
     loadDoctorDetails(selectedDocId)
   }
@@ -187,7 +190,7 @@ export default function SchedulesPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
-          <h3 className="text-sm font-semibold text-slate-800">Doctor Leaves</h3>
+          <h3 className="text-sm font-semibold text-slate-800">Doctor Leaves {selectedDoc ? `— ${selectedDoc.name}` : ''}</h3>
           <form onSubmit={addLeave} className="flex flex-wrap gap-2">
             <input type="date" required value={leaveForm.leave_date} onChange={(e) => setLeaveForm({ ...leaveForm, leave_date: e.target.value })} className="px-2.5 py-1.5 border rounded-lg text-sm border-slate-300" />
             <input value={leaveForm.reason} onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })} placeholder="Reason" className="flex-1 px-2.5 py-1.5 border rounded-lg text-sm border-slate-300" />
@@ -205,7 +208,7 @@ export default function SchedulesPage() {
         </div>
 
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
-          <h3 className="text-sm font-semibold text-slate-800">Special Overrides / Extra Availability</h3>
+          <h3 className="text-sm font-semibold text-slate-800">Special Overrides / Extra Availability {selectedDoc ? `— ${selectedDoc.name}` : ''}</h3>
           <form onSubmit={addOverride} className="grid grid-cols-2 gap-2 text-sm">
             <input type="date" required value={ovForm.override_date} onChange={(e) => setOvForm({ ...ovForm, override_date: e.target.value })} className="px-2.5 py-1.5 border rounded-lg border-slate-300" />
             <input value={ovForm.reason} onChange={(e) => setOvForm({ ...ovForm, reason: e.target.value })} placeholder="Reason" className="px-2.5 py-1.5 border rounded-lg border-slate-300" />
