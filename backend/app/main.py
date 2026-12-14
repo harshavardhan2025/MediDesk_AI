@@ -69,7 +69,10 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title=settings.APP_NAME, version="1.0.0", lifespan=lifespan)
 
-origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
+origins = [o.strip().rstrip("/") for o in settings.CORS_ORIGINS.split(",") if o.strip()]
+for default_origin in ("https://medidesk-27.vercel.app", "http://localhost:5173", "http://localhost:5174"):
+    if default_origin not in origins:
+        origins.append(default_origin)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins or ["*"],
