@@ -105,9 +105,10 @@ app.include_router(knowledge_router.router)
 app.include_router(telegram_router.router)
 
 
+@app.get("/health")
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "app": settings.APP_NAME}
+    return {"status": "healthy", "service": "MediDesk", "app": settings.APP_NAME}
 
 
 @app.websocket("/ws/dashboard")
