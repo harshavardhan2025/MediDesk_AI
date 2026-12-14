@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -23,6 +24,24 @@ from app.telegram_bot import build_telegram_application
 from app.ws import ws_manager
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
+
+
+def process_reminders_once():
+    r_db = SessionLocal()
+    try:
+        process_due_reminders(r_db)
+    finally:
+        r_db.close()
+
+
+async def reminder_loop():
+    while True:
+        try:
+            await asyncio.to_thread(process_reminders_once)
+        except Exception:
+            logger.exception("Reminder processing failed")
+        await asyncio.sleep(60)
 
 
 @asynccontextmanager
@@ -42,24 +61,16 @@ async def lifespan(_app: FastAPI):
         if tg_app.updater:
             await tg_app.updater.start_polling()
 
-        async def _reminder_loop():
-            while True:
-                try:
-                    r_db = SessionLocal()
-                    try:
-                        process_due_reminders(r_db)
-                    finally:
-                        r_db.close()
-                except Exception:
-                    pass
-                await asyncio.sleep(60)
-
-        reminder_task = asyncio.create_task(_reminder_loop())
+        reminder_task = asyncio.create_task(reminder_loop())
 
     yield
 
     if reminder_task:
         reminder_task.cancel()
+        try:
+            await reminder_task
+        except asyncio.CancelledError:
+            pass
     if tg_app:
         if tg_app.updater:
             await tg_app.updater.stop()
