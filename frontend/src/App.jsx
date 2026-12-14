@@ -111,7 +111,7 @@ export default function App() {
     <div className={`h-screen overflow-hidden flex bg-slate-50 ${darkMode ? 'dark-theme' : ''}`}>
       <aside className="w-64 bg-slate-900 text-slate-200 flex flex-col shrink-0">
         <div className="p-5 border-b border-slate-800 flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-lg bg-teal-500 flex items-center justify-center text-white">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-teal-400 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-teal-500/30">
             <Activity className="w-5 h-5" />
           </div>
           <div>
@@ -128,8 +128,10 @@ export default function App() {
               <button
                 key={item.id}
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition ${
-                  active ? 'bg-teal-600 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
+                  active
+                    ? 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white shadow-md shadow-teal-900/30'
+                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
@@ -161,7 +163,7 @@ export default function App() {
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
+        <header className="bg-white/90 backdrop-blur-md border-b border-slate-200 px-6 py-4 flex items-center justify-between">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">{activeItem.label}</h2>
             <p className="text-xs text-slate-500">MediDesk Hospital Management & Agentic AI Platform</p>
