@@ -1114,16 +1114,26 @@ def run_agent_turn(
         msg = state["message"]
         hits = search_knowledge_base(db, msg, top_k=3)
         hospital = db.query(Hospital).first()
+        live_facts = []
+        if hospital:
+            timings_str = ", ".join(f"{k.upper()}: {v}" for k, v in (hospital.timings or {}).items())
+            holidays_str = ", ".join(f"{h.get('date')} ({h.get('name')})" for h in (hospital.holidays or [])) or "None"
+            fac_str = ", ".join(hospital.facilities or [])
+            live_facts.append(
+                f"Live Hospital Configuration ({hospital.name}):\n"
+                f"- Timings: {timings_str}\n"
+                f"- Holidays: {holidays_str}\n"
+                f"- Facilities: {fac_str}\n"
+                f"- Address: {hospital.address} | Phone: {hospital.contact_phone} | Email: {hospital.contact_email} | Emergency: {hospital.emergency_contact}\n"
+                f"- Policies: {hospital.policies_summary}"
+            )
         if hits:
             snippets = "\n".join(f"- {h['content']}" for h in hits)
-            base_reply = snippets
+            base_reply = "\n\n".join(live_facts + [snippets])
+        elif live_facts:
+            base_reply = live_facts[0]
         else:
-            hosp_info = (
-                f"{hospital.name}\nAddress: {hospital.address}\nPhone: {hospital.contact_phone}\nEmergency: {hospital.emergency_contact}"
-                if hospital
-                else "MediDesk Hospital"
-            )
-            base_reply = f"I can help you book or cancel appointments, or answer hospital policy questions.\n\n{hosp_info}"
+            base_reply = "I can help you book or cancel appointments, or answer hospital policy questions."
 
         polished = _maybe_polish_with_groq(
             "You are MediDesk's friendly hospital assistant. Answer the patient's question clearly and neatly in 2-4 short sentences or clean bullet points using ONLY the verified hospital facts below. "
