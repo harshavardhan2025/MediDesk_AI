@@ -505,25 +505,35 @@ def _slot_buttons(open_slots: list[str]) -> list[list[dict[str, str]]]:
     return _chunk_buttons(btns, 3)
 
 
-def _maybe_polish_with_groq(system_instruction: str, factual_reply: str, user_message: str) -> str:
+def _maybe_polish_with_groq(
+    system_instruction: str,
+    factual_reply: str,
+    user_message: str,
+    recent_history: Optional[list[dict[str, Any]]] = None,
+) -> str:
     llm = _get_groq_llm(temperature=0.2, max_tokens=300)
     if not llm:
         return factual_reply
     try:
-        from langchain_core.messages import HumanMessage, SystemMessage
+        from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-        res = llm.invoke(
-            [
-                SystemMessage(
-                    content=(
-                        f"{system_instruction}\n"
-                        "CRITICAL: Preserve every doctor name, fee, date, time slot, and token number verbatim. "
-                        "Do not invent any slots, doctors, or booking confirmations."
-                    )
-                ),
-                HumanMessage(content=f"Patient message: {user_message}\n\nVerified system output:\n{factual_reply}"),
-            ]
-        )
+        msgs: list[Any] = [
+            SystemMessage(
+                content=(
+                    f"{system_instruction}\n"
+                    "CRITICAL: Preserve every doctor name, fee, date, time slot, and token number verbatim. "
+                    "Do not invent any slots, doctors, or booking confirmations."
+                )
+            )
+        ]
+        if recent_history:
+            for turn in reversed(recent_history):
+                if turn.get("role") == "user":
+                    msgs.append(HumanMessage(content=turn["message"]))
+                elif turn.get("role") == "assistant":
+                    msgs.append(AIMessage(content=turn["message"]))
+        msgs.append(HumanMessage(content=f"Patient message: {user_message}\n\nVerified system output:\n{factual_reply}"))
+        res = llm.invoke(msgs)
         return str(res.content).strip() or factual_reply
     except Exception:
         return factual_reply
@@ -631,7 +641,7 @@ def run_agent_turn(
                 "Respond naturally to the user's message in 1-2 short sentences (do NOT repeat 'Welcome to MediDesk General Hospital'), "
                 "and if it's off-topic, politely mention you're here to help with hospital appointments and services."
             )
-        reply = _maybe_polish_with_groq(instruction, fallback, msg)
+        reply = _maybe_polish_with_groq(instruction, fallback, msg, recent_history=get_runtime_chat_history(telegram_id, limit=6))
         return {**state, "response": reply, "metadata": {"type": "smalltalk", "buttons": _main_menu_buttons()}}
         reply = f"Hello {first_name}! Welcome to {hosp_name}.\n\nHow can I assist you today?"
         return {**state, "response": reply, "metadata": {"type": "smalltalk", "buttons": _main_menu_buttons()}}
@@ -1120,6 +1130,7 @@ def run_agent_turn(
             "Do NOT output raw document titles, bracketed tags like [Policy - ...], or source labels. Present it cleanly for a patient.",
             base_reply,
             msg,
+            recent_history=get_runtime_chat_history(telegram_id, limit=6),
         )
         return {**state, "response": polished, "metadata": {"rag_hits": len(hits)}}
 
