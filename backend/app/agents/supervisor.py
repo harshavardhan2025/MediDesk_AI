@@ -301,7 +301,6 @@ def _recommend_doctors_for_symptoms(msg: str, doctors: list[Doctor], depts: list
                 ]
             )
             m = re.search(r"\d+", str(res.content))
-            matched = [d for d in doctors if d.id == picked_id]
             if m:
                 picked_id = int(m.group(0))
                 for d in doctors:
