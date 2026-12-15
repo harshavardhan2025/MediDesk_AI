@@ -36,3 +36,9 @@ docker compose up --build
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
 ```
+
+## AI Appointment Assistant
+
+MediDesk provides a Telegram-powered AI assistant
+for hospital appointment booking, cancellation,
+rescheduling, and patient queries.
