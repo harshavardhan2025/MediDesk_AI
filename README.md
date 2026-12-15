@@ -2,8 +2,7 @@
 
 Full-stack, hospital-configurable administration portal and LangGraph-powered Telegram AI appointment assistant.
 
-# TRY It
- http://t.me/MediDesk_bot
+# TRY IT : http://t.me/MediDesk_bot
 
 ## Architecture
 
