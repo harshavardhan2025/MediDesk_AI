@@ -1,7 +1,8 @@
 # MediDesk — Complete Hospital Management & AI Appointment Platform
 
 Full-stack, hospital-configurable administration portal and LangGraph-powered Telegram AI appointment assistant.
-Use The Bot : http://t.me/MediDesk_bot
+#TRY It
+ http://t.me/MediDesk_bot
 
 ## Architecture
 
