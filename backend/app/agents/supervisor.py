@@ -1102,38 +1102,117 @@ def run_agent_turn(
         return {**state, "response": f"Your {label} appointments:\n" + "\n".join(lines), "metadata": {"count": len(filtered)}}
 
     def knowledge_agent_node(state: AgentState) -> AgentState:
-        msg = state["message"]
-        hits = search_knowledge_base(db, msg, top_k=3)
+        msg = state["message"].strip()
+        low = msg.lower()
         hospital = db.query(Hospital).first()
-        live_facts = []
-        if hospital:
-            timings_str = ", ".join(f"{k.upper()}: {v}" for k, v in (hospital.timings or {}).items())
-            holidays_str = ", ".join(f"{h.get('date')} ({h.get('name')})" for h in (hospital.holidays or [])) or "None"
-            fac_str = ", ".join(hospital.facilities or [])
-            live_facts.append(
-                f"Live Hospital Configuration ({hospital.name}):\n"
-                f"- Timings: {timings_str}\n"
-                f"- Holidays: {holidays_str}\n"
-                f"- Facilities: {fac_str}\n"
-                f"- Address: {hospital.address} | Phone: {hospital.contact_phone} | Email: {hospital.contact_email} | Emergency: {hospital.emergency_contact}\n"
-                f"- Policies: {hospital.policies_summary}"
-            )
-        if hits:
-            snippets = "\n".join(f"- {h['content']}" for h in hits)
-            base_reply = "\n\n".join(live_facts + [snippets])
-        elif live_facts:
-            base_reply = live_facts[0]
-        else:
-            base_reply = "I can help you book or cancel appointments, or answer hospital policy questions."
 
-        polished = _maybe_polish_with_groq(
-            "You are MediDesk's friendly hospital assistant. Answer the patient's question clearly and neatly in 2-4 short sentences or clean bullet points using ONLY the verified hospital facts below. "
-            "Do NOT output raw document titles, bracketed tags like [Policy - ...], or source labels. Present it cleanly for a patient.",
-            base_reply,
-            msg,
-            recent_history=get_runtime_chat_history(telegram_id, limit=6),
+        # 1. Identify exactly what the patient is asking
+        if re.search(r"\b(timing|timings|opening|open|closed|closing|opd hours)\b", low):
+            topic = "timings"
+        elif re.search(r"\b(holiday|holidays|christmas|new year)\b", low):
+            topic = "holidays"
+        elif re.search(r"\b(address|location|where are you)\b", low):
+            topic = "address"
+        elif re.search(r"\b(phone|contact|email|call|number)\b", low):
+            topic = "contact"
+        elif re.search(r"\b(emergency|ambulance|trauma)\b", low):
+            topic = "emergency"
+        elif re.search(r"\b(facility|facilities|mri|x-ray|pharmacy|icu|lab|blood bank)\b", low):
+            topic = "facilities"
+        elif re.search(r"\b(insurance|cashless|billing)\b", low):
+            topic = "insurance"
+        elif re.search(r"\b(cancel|cancellation|refund)\b", low):
+            topic = "cancellation"
+        elif re.search(r"\b(book|booking|appointment policy)\b", low):
+            topic = "booking"
+        elif re.search(r"\b(privacy|personal data|data protection)\b", low):
+            topic = "privacy"
+        elif re.search(r"\b(patient rights|responsibilities|code of conduct)\b", low):
+            topic = "patient_rights"
+        else:
+            topic = "general"
+
+        # 2. Answer hospital timings directly from live configuration
+        if topic == "timings" and hospital:
+            timings = hospital.timings or {}
+
+            def format_hours(value):
+                value = str(value)
+                match = re.match(r"(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})", value)
+                if not match:
+                    return value
+                start = datetime.strptime(match.group(1), "%H:%M")
+                end = datetime.strptime(match.group(2), "%H:%M")
+                return f"{start.strftime('%I:%M %p').lstrip('0')} - {end.strftime('%I:%M %p').lstrip('0')}"
+
+            day_names = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday", "sat": "Saturday", "sun": "Sunday"}
+            lines = []
+            for day in ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]:
+                value = next((v for k, v in timings.items() if k.lower().startswith(day)), None)
+                if value:
+                    lines.append(f"- {day_names[day]}: {format_hours(value)}")
+
+            reply = (
+                f"{hospital.name} OPD timings:\n"
+                + "\n".join(lines)
+                + "\n\nEmergency services are available 24/7."
+            )
+            return {
+                **state,
+                "response": reply,
+                "metadata": {"type": "live_hospital_data", "topic": topic, "rag_hits": 0},
+            }
+
+        # 3. Retrieve only top 2 relevant knowledge-base chunks
+        hits = search_knowledge_base(db, msg, top_k=2)
+
+        # 4. Build context using only the requested live information
+        context_parts = []
+        if hospital:
+            if topic == "holidays":
+                holidays = hospital.holidays or []
+                context_parts.append(
+                    "Hospital holidays:\n" + ("\n".join(f"- {h.get('date')}: {h.get('name')}" for h in holidays) or "No upcoming holidays listed.")
+                )
+            elif topic == "address":
+                context_parts.append(f"Hospital address: {hospital.address}")
+            elif topic == "contact":
+                context_parts.append(f"Phone: {hospital.contact_phone}\nEmail: {hospital.contact_email}")
+            elif topic == "emergency":
+                context_parts.append(f"Emergency contact: {hospital.emergency_contact}")
+            elif topic == "facilities":
+                context_parts.append("Facilities:\n" + "\n".join(f"- {f}" for f in (hospital.facilities or [])))
+
+        for hit in hits:
+            content = str(hit.get("content", "")).strip()
+            if content:
+                context_parts.append(content[:1800])
+
+        if not context_parts:
+            return {
+                **state,
+                "response": "I couldn't find verified information about that. Please contact hospital administration for assistance.",
+                "metadata": {"type": "knowledge", "topic": topic, "rag_hits": 0},
+            }
+
+        context = "\n\n".join(context_parts)
+        instruction = (
+            f"You are MediDesk, a hospital patient assistant.\n"
+            f"PATIENT QUESTION: {msg}\n"
+            f"QUESTION CATEGORY: {topic}\n\n"
+            "STRICT RESPONSE RULES:\n"
+            "1. Answer ONLY what the patient asked.\n"
+            "2. Never reproduce entire documents or list unrelated hospital info.\n"
+            "3. Do not include address, phone, email, facilities, or policies unless specifically asked.\n"
+            "4. Preserve names, dates, fees, numbers, and timings exactly.\n"
+            "5. Use a concise answer (1-4 short sentences or bullets)."
         )
-        return {**state, "response": polished, "metadata": {"rag_hits": len(hits)}}
+        polished = _maybe_polish_with_groq(instruction, context, msg, recent_history=None)
+        return {
+            **state,
+            "response": polished,
+            "metadata": {"type": "knowledge", "topic": topic, "rag_hits": len(hits)},
+        }
 
     graph = StateGraph(AgentState)
     graph.add_node("supervisor", supervisor_node)

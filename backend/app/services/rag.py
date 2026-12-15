@@ -102,10 +102,23 @@ def index_knowledge_document(db: Session, doc: KnowledgeDocument) -> int:
     return len(chunks)
 
 
-def search_knowledge_base(db: Session, query: str, top_k: int = 4, category: Optional[str] = None) -> list[dict]:
-    """Search approved knowledge base chunks using vector similarity + keyword boost."""
+STOPWORDS = {
+    "what", "is", "are", "the", "a", "an", "of", "for", "to", "in", "on", "at",
+    "do", "you", "we", "can", "i", "me", "my", "about", "tell", "give", "please", "how",
+}
+
+
+def search_knowledge_base(
+    db: Session,
+    query: str,
+    top_k: int = 4,
+    category: Optional[str] = None,
+    min_score: float = 0.15,
+) -> list[dict]:
+    """Search approved knowledge base chunks using vector similarity + meaningful keyword boost."""
     q_emb = compute_embedding(query)
-    q_words = set(re.findall(r"[a-z0-9]+", query.lower()))
+    raw_words = set(re.findall(r"[a-z0-9]+", query.lower()))
+    q_words = {w for w in raw_words if w not in STOPWORDS} or raw_words
 
     sql = (
         db.query(KnowledgeChunk, KnowledgeDocument)
@@ -119,8 +132,10 @@ def search_knowledge_base(db: Session, query: str, top_k: int = 4, category: Opt
     for chunk, doc in sql.all():
         sim = _cosine_similarity(q_emb, chunk.embedding or [])
         c_words = set(re.findall(r"[a-z0-9]+", chunk.content.lower()))
-        overlap_boost = (len(q_words & c_words) / max(1, len(q_words))) * 0.35
+        overlap_boost = (len(q_words & c_words) / max(1, len(q_words))) * 0.40
         score = sim + overlap_boost
+        if score < min_score:
+            continue
         results.append(
             {
                 "document_id": doc.id,
@@ -132,7 +147,18 @@ def search_knowledge_base(db: Session, query: str, top_k: int = 4, category: Opt
         )
 
     results.sort(key=lambda x: x["score"], reverse=True)
-    return results[:top_k]
+    # Deduplicate identical content prefixes across chunks
+    deduped: list[dict] = []
+    seen_prefixes: set[str] = set()
+    for item in results:
+        prefix = item["content"][:120].lower()
+        if prefix in seen_prefixes:
+            continue
+        seen_prefixes.add(prefix)
+        deduped.append(item)
+        if len(deduped) >= top_k:
+            break
+    return deduped
 
 
 def sync_doctors_to_rag(db: Session, hospital_id: int) -> int:
