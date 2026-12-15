@@ -301,11 +301,13 @@ def _recommend_doctors_for_symptoms(msg: str, doctors: list[Doctor], depts: list
                 ]
             )
             m = re.search(r"\d+", str(res.content))
+            matched = [d for d in doctors if d.id == picked_id]
             if m:
                 picked_id = int(m.group(0))
                 for d in doctors:
                     if d.id == picked_id:
-                        return [d]
+                        dept_docs = [x for x in doctors if x.department_id == d.department_id]
+                        return dept_docs or [d]
         except Exception:
             pass
 
@@ -762,9 +764,12 @@ def run_agent_turn(
         doctors = db.query(Doctor).filter(Doctor.is_active.is_(True)).all()
         depts = db.query(Department).filter(Department.is_active.is_(True)).all()
         if "doctor_id" not in session:
-            # Check if patient described symptoms (e.g. "I am weak", "fever")
+            # Check if patient described symptoms (either via SYMPTOM_WORDS or LLM-extracted symptoms)
             rec_docs = []
-            if any(w in re.sub(r"[^\w\s]", "", low).split() for w in SYMPTOM_WORDS):
+            has_symptoms = bool(ext.get("symptoms")) or any(
+                w in re.sub(r"[^\w\s]", "", low).split() for w in SYMPTOM_WORDS
+            )
+            if has_symptoms:
                 rec_docs = _recommend_doctors_for_symptoms(msg, doctors, depts)
             if len(rec_docs) == 1:
                 rec_doc = rec_docs[0]
