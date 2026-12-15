@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Optional
+from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -75,7 +76,7 @@ def get_doctor_slots_for_date(
     now_dt: Optional[datetime] = None,
 ) -> dict:
     """Compute available and booked slots for a doctor on a given date."""
-    now_dt = now_dt or datetime.now()
+    now_dt = now_dt or datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
     today = now_dt.date()
 
     if not doctor.is_active:
@@ -147,9 +148,9 @@ def get_doctor_slots_for_date(
             avail = True
             reason = None
 
-            if target_date == today and slot_s <= now_dt.time():
+            if target_date == today and datetime.combine(today, slot_s) < now_dt + timedelta(minutes=15):
                 avail = False
-                reason = "Past time today"
+                reason = "Past time or within 15-min cutoff"
             elif sched.break_start and sched.break_end and _overlaps(slot_s, slot_e, sched.break_start, sched.break_end):
                 avail = False
                 reason = "Doctor break time"
@@ -194,15 +195,15 @@ def validate_slot_for_booking(
     now_dt: Optional[datetime] = None,
 ) -> tuple[bool, Optional[time], Optional[str]]:
     """Strict backend validation for booking a specific slot."""
-    now_dt = now_dt or datetime.now()
+    now_dt = now_dt or datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
     today = now_dt.date()
 
     if not doctor.is_active:
         return False, None, "Doctor is currently inactive."
     if target_date < today:
         return False, None, "Booking for a past date is not allowed."
-    if target_date == today and slot_start <= now_dt.time():
-        return False, None, "Booking for a past time today is not allowed."
+    if target_date == today and datetime.combine(today, slot_start) < now_dt + timedelta(minutes=15):
+        return False, None, "Booking for a past time today or within 15 minutes of the slot is not allowed."
 
     hospital = db.query(Hospital).filter(Hospital.id == doctor.hospital_id).first()
     if hospital:
