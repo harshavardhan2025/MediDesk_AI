@@ -305,7 +305,8 @@ def _recommend_doctors_for_symptoms(msg: str, doctors: list[Doctor], depts: list
                 picked_id = int(m.group(0))
                 for d in doctors:
                     if d.id == picked_id:
-                        return [d]
+                        dept_docs = [x for x in doctors if x.department_id == d.department_id]
+                        return dept_docs or [d]
         except Exception:
             pass
 
@@ -588,7 +589,7 @@ def run_agent_turn(
             session.pop("doctor_id", None)
             session.pop("department_id", None)
             intent = "book"
-        elif any(w in low_msg for w in ["timing", "timings", "visiting", "hour", "hours", "insurance", "policy", "policies", "facility", "facilities", "emergency", "address", "holiday", "pharmacy", "lab"]):
+        elif RAG_RE.search(low_msg):
             intent = "rag"
         elif low_msg.strip() in {"status_present", "status_past", "present", "upcoming", "past", "history"} or ("cancel" not in low_msg and any(w in low_msg for w in ["show appointment", "show my appointment", "my appointment", "my appointments"])):
             intent = "status"
@@ -612,13 +613,13 @@ def run_agent_turn(
         msg = state["message"].strip()
         low = re.sub(r"[^\w\s/_]", "", msg.lower()).strip()
         if low in FAREWELL_WORDS:
-            reply = "Goodbye! Take care. Message me anytime if you need an appointment."
+            reply = "Goodbye! Take care and stay healthy. Message me anytime you need an appointment."
             return {**state, "response": reply, "metadata": {"type": "smalltalk"}}
         if low in {"no", "no thanks", "nope", "nevermind", "cancel_booking_flow"}:
-            reply = "No problem! Your booking was not placed. Let me know anytime if you need anything else."
+            reply = "No problem at all! Your booking was not placed. Let me know anytime if you need anything else."
             return {**state, "response": reply, "metadata": {"type": "smalltalk", "buttons": _main_menu_buttons()}}
         if low in THANKS_WORDS:
-            reply = "You're welcome! Let me know if you need anything else."
+            reply = "You're very welcome! Wishing you good health—feel free to reach out anytime."
             return {**state, "response": reply, "metadata": {"type": "smalltalk", "buttons": _main_menu_buttons()}}
 
         hospital = db.query(Hospital).first()
@@ -762,9 +763,12 @@ def run_agent_turn(
         doctors = db.query(Doctor).filter(Doctor.is_active.is_(True)).all()
         depts = db.query(Department).filter(Department.is_active.is_(True)).all()
         if "doctor_id" not in session:
-            # Check if patient described symptoms (e.g. "I am weak", "fever")
+            # Check if patient described symptoms (either via SYMPTOM_WORDS or LLM-extracted symptoms)
             rec_docs = []
-            if any(w in re.sub(r"[^\w\s]", "", low).split() for w in SYMPTOM_WORDS):
+            has_symptoms = bool(ext.get("symptoms")) or any(
+                w in re.sub(r"[^\w\s]", "", low).split() for w in SYMPTOM_WORDS
+            )
+            if has_symptoms:
                 rec_docs = _recommend_doctors_for_symptoms(msg, doctors, depts)
             if len(rec_docs) == 1:
                 rec_doc = rec_docs[0]
@@ -774,11 +778,11 @@ def run_agent_turn(
                     return {
                         **state,
                         "response": (
-                            f"Based on your symptoms, I recommend consulting {rec_doc.name} ({rec_doc.specialization}).\n"
+                            f"I'm sorry you're not feeling well. Based on your symptoms, I recommend consulting {rec_doc.name} ({rec_doc.specialization}, {rec_doc.experience_years} yrs exp).\n"
                             f"Consultation fee: ₹{int(rec_doc.consultation_fee)} (Follow-up: ₹{int(rec_doc.follow_up_fee)}).\n\n"
-                            "To book an appointment, please share your preferred date (e.g., 'today', 'tomorrow', or YYYY-MM-DD)."
+                            "Please tap a date below or type your preferred date (e.g., 'today', 'tomorrow', or YYYY-MM-DD)."
                         ),
-                        "metadata": {"step": "select_date", "doctor_id": rec_doc.id, "recommended_by_symptoms": True},
+                        "metadata": {"step": "select_date", "doctor_id": rec_doc.id, "recommended_by_symptoms": True, "buttons": _date_buttons()},
                     }
             if len(rec_docs) > 1:
                 session["department_id"] = rec_docs[0].department_id
@@ -789,24 +793,11 @@ def run_agent_turn(
                 return {
                     **state,
                     "response": (
-                        f"Based on your symptoms, here are our available specialists:\n\n{doc_lines}\n\n"
+                        f"I'm sorry you're not feeling well. Here are our available specialists who can help:\n\n{doc_lines}\n\n"
                         "Please reply with the doctor's name and your preferred date."
                     ),
                     "metadata": {"step": "select_doctor", "recommended_by_symptoms": True},
                 }
-                if rec_doc:
-                    session["doctor_id"] = rec_doc.id
-                    session["department_id"] = rec_doc.department_id
-                    if "date" not in session:
-                        return {
-                            **state,
-                            "response": (
-                                f"Based on your symptoms, I recommend consulting {rec_doc.name} ({rec_doc.specialization}).\n"
-                                f"Consultation fee: ₹{int(rec_doc.consultation_fee)} (Follow-up: ₹{int(rec_doc.follow_up_fee)}).\n\n"
-                                "To book an appointment, please type your preferred date (e.g., 'today', 'tomorrow', or YYYY-MM-DD)."
-                            ),
-                            "metadata": {"step": "select_date", "doctor_id": rec_doc.id, "recommended_by_symptoms": True},
-                        }
 
             filtered_docs = (
                 [d for d in doctors if d.department_id == session["department_id"]]
@@ -852,11 +843,11 @@ def run_agent_turn(
             return {
                 **state,
                 "response": (
-                    f"Selected {doctor.name} ({doctor.specialization}). Consultation fee: ₹{int(doctor.consultation_fee)} "
-                    f"(Follow-up: ₹{int(doctor.follow_up_fee)}).\n"
-                    "Which date would you prefer? (e.g., 'today', 'tomorrow', or YYYY-MM-DD)"
+                    f"Selected {doctor.name} ({doctor.specialization}, {doctor.experience_years} yrs exp).\n"
+                    f"Consultation fee: ₹{int(doctor.consultation_fee)} (Follow-up: ₹{int(doctor.follow_up_fee)}).\n\n"
+                    "Please choose a date below or type your preferred date (e.g., 'today', 'tomorrow', or YYYY-MM-DD):"
                 ),
-                "metadata": {"step": "select_date", "doctor_id": doctor.id},
+                "metadata": {"step": "select_date", "doctor_id": doctor.id, "buttons": _date_buttons()},
             }
 
         target_date: date = session["date"]
