@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ChatAction
 
 from app.agents.supervisor import get_runtime_chat_history, run_agent_turn
 from app.database import get_db
@@ -77,6 +78,10 @@ async def telegram_webhook(request: Request, db: Session = Depends(get_db)):
                 pass
 
     if user and text and chat_id:
+        try:
+            await tg_app.bot.send_chat_action(chat_id=chat_id, action=ChatAction.TYPING)
+        except Exception:
+            pass
         def _notify_ws(appt):
             ws_manager.broadcast_sync(
                 "appointment_created",

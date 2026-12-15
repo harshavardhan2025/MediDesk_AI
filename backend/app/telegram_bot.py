@@ -1,5 +1,6 @@
 import logging
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ChatAction
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
 from app.agents.supervisor import run_agent_turn
@@ -36,6 +37,10 @@ async def handle_message(update: Update, _context: ContextTypes.DEFAULT_TYPE):
         return
 
     user = update.effective_user
+    try:
+        await update.effective_chat.send_action(ChatAction.TYPING)
+    except Exception:
+        pass
     db = SessionLocal()
     try:
         def _notify_ws(appt):
