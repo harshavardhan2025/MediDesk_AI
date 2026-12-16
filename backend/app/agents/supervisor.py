@@ -512,7 +512,7 @@ def _maybe_polish_with_groq(
     user_message: str,
     recent_history: Optional[list[dict[str, Any]]] = None,
 ) -> str:
-    llm = _get_groq_llm(temperature=0.2, max_tokens=300)
+    llm = _get_groq_llm(temperature=0.2, max_tokens=600)
     if not llm:
         return factual_reply
     try:
@@ -1197,15 +1197,19 @@ def run_agent_turn(
 
         context = "\n\n".join(context_parts)
         instruction = (
-            f"You are MediDesk, a hospital patient assistant.\n"
+            "You are MediDesk, a friendly and professional hospital assistant. "
+            "Understand exactly what the patient is asking and answer that question directly. "
+            "Use ONLY the verified hospital information provided. "
+            "Give a complete, natural answer with enough detail to be useful. "
+            "Use 2-5 sentences for normal questions and bullet points when listing information. "
+            "Do not make answers unnecessarily short or unnecessarily long. "
+            "Do not omit relevant details. "
+            "Never repeat entire knowledge-base documents. "
+            "Never invent hospital information, doctor details, fees, timings, or policies. "
+            "If information is unavailable, politely say so. "
+            "Do not output raw document titles, internal tags, or source labels.\n\n"
             f"PATIENT QUESTION: {msg}\n"
-            f"QUESTION CATEGORY: {topic}\n\n"
-            "STRICT RESPONSE RULES:\n"
-            "1. Answer ONLY what the patient asked.\n"
-            "2. Never reproduce entire documents or list unrelated hospital info.\n"
-            "3. Do not include address, phone, email, facilities, or policies unless specifically asked.\n"
-            "4. Preserve names, dates, fees, numbers, and timings exactly.\n"
-            "5. Use a concise answer (1-4 short sentences or bullets)."
+            f"QUESTION CATEGORY: {topic}"
         )
         polished = _maybe_polish_with_groq(instruction, context, msg, recent_history=None)
         return {
