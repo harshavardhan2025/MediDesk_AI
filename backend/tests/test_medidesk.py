@@ -110,11 +110,11 @@ def test_appointment_time_validations(db_session):
     assert not ok and "leave" in err.lower()
 
     # 8. Daily capacity reached -> Reject
-    thursday = _next_weekday(3)
+    friday = _next_weekday(4)
     doc.max_patients_per_day = 1
     db_session.commit()
-    book_appointment_tx(db_session, doc.id, thursday, time(9, 0), patient_name="Cap 1", patient_phone="9999900003")
-    ok, _, err = validate_slot_for_booking(db_session, doc, thursday, time(9, 20))
+    book_appointment_tx(db_session, doc.id, friday, time(10, 0), patient_name="Cap 1", patient_phone="9999900003")
+    ok, _, err = validate_slot_for_booking(db_session, doc, friday, time(10, 20))
     assert not ok and "capacity" in err.lower()
 
 

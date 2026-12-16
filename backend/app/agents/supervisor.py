@@ -512,7 +512,7 @@ def _maybe_polish_with_groq(
     user_message: str,
     recent_history: Optional[list[dict[str, Any]]] = None,
 ) -> str:
-    llm = _get_groq_llm(temperature=0.2, max_tokens=600)
+    llm = _get_groq_llm(temperature=0.2, max_tokens=700)
     if not llm:
         return factual_reply
     try:
