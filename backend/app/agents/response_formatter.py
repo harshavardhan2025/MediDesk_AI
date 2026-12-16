@@ -75,10 +75,10 @@ def format_available_slots(
         f"Consultation Fee: ₹{int(fee)}\n\n"
         f"Select a time slot below or reply with your preferred time (e.g., `{open_slots[0]}`):"
     )
-    # Group slot buttons 3 per row (up to 12 slots)
+    # Group all slot buttons 3 per row
     buttons: list[list[dict[str, str]]] = []
     row: list[dict[str, str]] = []
-    for slot in open_slots[:12]:
+    for slot in open_slots:
         row.append({"text": slot, "callback_data": slot})
         if len(row) == 3:
             buttons.append(row)

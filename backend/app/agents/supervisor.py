@@ -499,7 +499,7 @@ def _date_buttons() -> list[list[dict[str, str]]]:
 
 def _slot_buttons(open_slots: list[str]) -> list[list[dict[str, str]]]:
     btns = []
-    for hhmm in open_slots[:12]:
+    for hhmm in open_slots:
         hh, mm = map(int, hhmm.split(":"))
         label = time(hour=hh, minute=mm).strftime("%I:%M %p").lstrip("0")
         btns.append({"text": label, "callback_data": hhmm})
