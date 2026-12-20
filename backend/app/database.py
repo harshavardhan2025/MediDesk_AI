@@ -13,7 +13,18 @@ elif db_url.startswith("postgresql://"):
 
 is_sqlite = db_url.startswith("sqlite")
 
-connect_args = {"check_same_thread": False} if is_sqlite else {}
+connect_args: dict = {}
+if is_sqlite:
+    connect_args["check_same_thread"] = False
+else:
+    if "supabase.com" in db_url or "supabase.co" in db_url:
+        if "sslmode=" not in db_url:
+            sep = "&" if "?" in db_url else "?"
+            db_url = f"{db_url}{sep}sslmode=require"
+    # Disable server-side prepared statements when using Supabase Transaction Pooler (port 6543)
+    if ":6543/" in db_url or "pgbouncer=true" in db_url.lower():
+        connect_args["prepare_threshold"] = None
+
 engine = create_engine(
     db_url,
     connect_args=connect_args,
