@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  Activity,
   ArrowRight,
   Building2,
   CalendarCheck,
@@ -21,7 +20,8 @@ import {
   Sun,
   X,
 } from 'lucide-react'
-import { apiFetch, resolveAssetUrl, setToken } from '../api'
+import { apiFetch, connectDashboardWS, resolveAssetUrl, setToken } from '../api'
+import { getISTDateString } from '../utils/date'
 
 const DAY_ORDER = [
   { key: 'mon', label: 'Monday' },
@@ -32,6 +32,18 @@ const DAY_ORDER = [
   { key: 'sat', label: 'Saturday' },
   { key: 'sun', label: 'Sunday' },
 ]
+
+const SHORT_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+const LIVE_EVENTS = new Set([
+  'doctor_updated',
+  'schedule_updated',
+  'hospital_updated',
+  'knowledge_updated',
+  'appointment_created',
+  'appointment_updated',
+  'appointment_rescheduled',
+])
 
 function formatHours(value) {
   if (!value) return 'Closed'
@@ -48,6 +60,38 @@ function formatHours(value) {
   return `${fmt(m[1], m[2])} – ${fmt(m[3], m[4])}`
 }
 
+function formatSingleTime(hhmm) {
+  if (!hhmm) return ''
+  const [hh, mm] = String(hhmm).split(':')
+  const h = Number(hh)
+  if (!Number.isFinite(h)) return hhmm
+  const ampm = h >= 12 ? 'PM' : 'AM'
+  return `${h % 12 || 12}:${mm} ${ampm}`
+}
+
+function summarizeDoctorSchedules(schedules = []) {
+  const open = schedules.filter((s) => !s.is_closed && (s.morning_start || s.evening_start))
+  if (open.length === 0) return 'Schedule by appointment'
+  const groups = new Map()
+  for (const s of open) {
+    const parts = []
+    if (s.morning_start && s.morning_end) {
+      parts.push(`${formatSingleTime(s.morning_start)}–${formatSingleTime(s.morning_end)}`)
+    }
+    if (s.evening_start && s.evening_end) {
+      parts.push(`${formatSingleTime(s.evening_start)}–${formatSingleTime(s.evening_end)}`)
+    }
+    const label = parts.join(', ')
+    if (!label) continue
+    if (!groups.has(label)) groups.set(label, [])
+    groups.get(label).push(SHORT_DAYS[s.day_of_week] || '')
+  }
+  return Array.from(groups.entries())
+    .map(([hours, days]) => `${days.filter(Boolean).join(', ')}: ${hours}`)
+    .slice(0, 2)
+    .join(' · ')
+}
+
 const DEFAULT_TELEGRAM_URL = import.meta.env.VITE_TELEGRAM_BOT_URL || 'https://t.me/MediDesk_bot'
 
 export default function PublicHospitalPage({
@@ -61,6 +105,10 @@ export default function PublicHospitalPage({
   const [hospital, setHospital] = useState(null)
   const [departments, setDepartments] = useState([])
   const [doctors, setDoctors] = useState([])
+  const [todaySlotsMap, setTodaySlotsMap] = useState({})
+  const [publicPolicies, setPublicPolicies] = useState([])
+  const [liveConnected, setLiveConnected] = useState(false)
+  const [lastUpdated, setLastUpdated] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [logoFailed, setLogoFailed] = useState(false)
@@ -74,35 +122,105 @@ export default function PublicHospitalPage({
   const [showPw, setShowPw] = useState(false)
   const [loginBusy, setLoginBusy] = useState(false)
   const [loginErr, setLoginErr] = useState('')
+  const fetchingRef = useRef(false)
 
   useEffect(() => {
     setShowLoginModal(initialShowLogin)
   }, [initialShowLogin])
 
-  useEffect(() => {
-    let active = true
-    setLoading(true)
-    Promise.all([
-      apiFetch('/api/hospital'),
-      apiFetch('/api/hospital/departments'),
-      apiFetch('/api/doctors?include_inactive=false'),
-    ])
-      .then(([h, deps, docs]) => {
-        if (!active) return
-        setHospital(h)
-        setLogoFailed(false)
-        setDepartments((deps || []).filter((d) => d.is_active))
-        setDoctors(docs || [])
-      })
-      .catch(() => {
-        if (!active) return
-        setLoadError('Live hospital directory is waking up. Please refresh in a few moments.')
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => { active = false }
+  const loadLiveDirectory = useCallback(async (isInitial = false) => {
+    if (fetchingRef.current) return
+    fetchingRef.current = true
+    if (isInitial) setLoading(true)
+    try {
+      const [h, deps, docs, kb] = await Promise.all([
+        apiFetch('/api/hospital'),
+        apiFetch('/api/hospital/departments'),
+        apiFetch('/api/doctors?include_inactive=false'),
+        apiFetch('/api/knowledge/public').catch(() => []),
+      ])
+      setHospital(h)
+      setLogoFailed(false)
+      setDepartments((deps || []).filter((d) => d.is_active))
+      const activeDocs = docs || []
+      setDoctors(activeDocs)
+      setPublicPolicies(kb || [])
+      setLoadError('')
+      setLastUpdated(new Date())
+
+      // Fetch live today's slot availability for each active doctor in parallel
+      const todayIST = getISTDateString(0)
+      const slotEntries = await Promise.all(
+        activeDocs.map(async (d) => {
+          try {
+            const info = await apiFetch(`/api/doctors/${d.id}/slots?target_date=${todayIST}`)
+            const openCount = (info.slots || []).filter((s) => s.available).length
+            return [d.id, { openCount, available: Boolean(info.available), reason: info.reason || '' }]
+          } catch {
+            return [d.id, null]
+          }
+        })
+      )
+      const slotObj = {}
+      for (const [docId, val] of slotEntries) {
+        if (val) slotObj[docId] = val
+      }
+      setTodaySlotsMap(slotObj)
+    } catch {
+      if (isInitial) {
+        setLoadError('Live hospital directory is waking up. Please wait a few seconds...')
+      }
+    } finally {
+      fetchingRef.current = false
+      if (isInitial) setLoading(false)
+    }
   }, [])
+
+  // Initial load + visible-tab periodic fallback refresh (every 30s)
+  useEffect(() => {
+    loadLiveDirectory(true)
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadLiveDirectory(false)
+      }
+    }, 30000)
+    return () => clearInterval(timer)
+  }, [loadLiveDirectory])
+
+  // Real-time WebSocket updates: whenever admin updates doctors, departments, schedules, policies, timings, or KB docs
+  useEffect(() => {
+    let ws = null
+    let retryTimer = null
+    let unmounted = false
+
+    const connect = () => {
+      if (unmounted) return
+      ws = connectDashboardWS((msg) => {
+        if (!msg || LIVE_EVENTS.has(msg.event)) {
+          loadLiveDirectory(false)
+        }
+      })
+      if (!ws) {
+        retryTimer = setTimeout(connect, 5000)
+        return
+      }
+      ws.onopen = () => setLiveConnected(true)
+      ws.onclose = () => {
+        setLiveConnected(false)
+        if (!unmounted) retryTimer = setTimeout(connect, 5000)
+      }
+      ws.onerror = () => {
+        if (ws && ws.readyState === WebSocket.OPEN) ws.close()
+      }
+    }
+
+    connect()
+    return () => {
+      unmounted = true
+      if (retryTimer) clearTimeout(retryTimer)
+      if (ws && typeof ws.close === 'function') ws.close()
+    }
+  }, [loadLiveDirectory])
 
   const hospName = hospital?.name || 'MediDesk General Hospital'
   const telegramUrl = hospital?.telegram_url || DEFAULT_TELEGRAM_URL
@@ -124,6 +242,9 @@ export default function PublicHospitalPage({
   const cutoffHours = hospital?.policy_config?.auto_cancel_cutoff_hours ?? 2
   const maxAdvanceDays = hospital?.policy_config?.max_advance_booking_days ?? 30
   const allowSameDay = hospital?.policy_config?.allow_same_day_booking ?? true
+  const updatedTimeStr = lastUpdated
+    ? lastUpdated.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })
+    : ''
 
   const openManagementAccess = () => {
     if (isAdminLoggedIn && onOpenAdminPortal) {
@@ -172,15 +293,20 @@ export default function PublicHospitalPage({
             </div>
             <div>
               <span className="font-bold text-slate-900 text-sm sm:text-base leading-tight block">{hospName}</span>
-              <span className="text-[11px] text-slate-500 hidden sm:block">Multi-Specialty Care & AI Appointment Desk</span>
+              <span className="text-[11px] text-slate-500 hidden sm:flex items-center gap-1.5">
+                <span className={`w-1.5 h-1.5 rounded-full ${liveConnected ? 'bg-emerald-500' : 'bg-amber-400'}`} />
+                {liveConnected ? 'Live Directory Synced' : 'Auto-Updating Directory'}
+                {updatedTimeStr ? ` · ${updatedTimeStr} IST` : ''}
+              </span>
             </div>
           </a>
 
-          <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600">
+          <nav className="hidden lg:flex items-center gap-5 text-sm font-medium text-slate-600">
             <a href="#about" className="hover:text-teal-600 transition">About</a>
             <a href="#departments" className="hover:text-teal-600 transition">Departments</a>
             <a href="#doctors" className="hover:text-teal-600 transition">Doctors</a>
-            <a href="#timings" className="hover:text-teal-600 transition">Timings & Contact</a>
+            <a href="#timings" className="hover:text-teal-600 transition">Timings</a>
+            <a href="#policies" className="hover:text-teal-600 transition">Policies</a>
             <button type="button" onClick={() => setShowPrivacyModal(true)} className="hover:text-teal-600 transition">
               Privacy Policy
             </button>
@@ -232,7 +358,7 @@ export default function PublicHospitalPage({
             <div className="max-w-2xl space-y-5">
               <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-500/20 border border-teal-400/40 text-teal-200 text-xs font-semibold backdrop-blur-sm">
                 <HeartPulse className="w-3.5 h-3.5" />
-                24×7 Emergency · Instant AI Booking on Telegram
+                24×7 Emergency · Live Doctors, Schedules & Telegram Booking
               </span>
               <h1 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight leading-tight">
                 {hospName}
@@ -273,11 +399,11 @@ export default function PublicHospitalPage({
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4">
                 <div className="p-3 rounded-xl bg-slate-900/65 border border-white/15 backdrop-blur-sm">
-                  <p className="text-xl font-bold text-white">{doctors.length || '5+'}</p>
+                  <p className="text-xl font-bold text-white">{doctors.length}</p>
                   <p className="text-[11px] text-slate-300">Active Specialists</p>
                 </div>
                 <div className="p-3 rounded-xl bg-slate-900/65 border border-white/15 backdrop-blur-sm">
-                  <p className="text-xl font-bold text-white">{departments.length || '5+'}</p>
+                  <p className="text-xl font-bold text-white">{departments.length}</p>
                   <p className="text-[11px] text-slate-300">Departments</p>
                 </div>
                 <div className="p-3 rounded-xl bg-slate-900/65 border border-white/15 backdrop-blur-sm">
@@ -285,8 +411,10 @@ export default function PublicHospitalPage({
                   <p className="text-[11px] text-slate-300">Emergency Care</p>
                 </div>
                 <div className="p-3 rounded-xl bg-slate-900/65 border border-white/15 backdrop-blur-sm">
-                  <p className="text-xl font-bold text-emerald-300">Live</p>
-                  <p className="text-[11px] text-slate-300">Telegram Slots</p>
+                  <p className="text-xl font-bold text-emerald-300">
+                    {Object.values(todaySlotsMap).reduce((sum, x) => sum + (x?.openCount || 0), 0)}
+                  </p>
+                  <p className="text-[11px] text-slate-300">Slots Open Today</p>
                 </div>
               </div>
             </div>
@@ -342,10 +470,10 @@ export default function PublicHospitalPage({
                 Quality clinical care made simple with real-time AI scheduling.
               </h2>
               <p className="text-slate-600 leading-relaxed">
-                {hospName} brings together experienced specialists across Cardiology, Orthopedics, Pediatrics,
-                Dermatology, and General Medicine under one roof. Instead of waiting on hold or standing in lines,
-                patients can check live doctor availability, fees, hospital timings, and cashless insurance details
-                directly inside Telegram.
+                {hospName} brings together experienced specialists across {departments.length || 'multiple'} clinical
+                departments under one roof. Every update made by hospital management — doctors, consultation fees,
+                weekly schedules, leaves, OPD timings, holidays, facilities, and policies — refreshes live on this page
+                automatically.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-sm">
                 {[
@@ -404,33 +532,39 @@ export default function PublicHospitalPage({
           </div>
         </section>
 
-        {/* Departments */}
+        {/* Live Departments */}
         <section id="departments" className="bg-white border-y border-slate-200 py-16">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
             <div className="text-center max-w-2xl mx-auto space-y-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-teal-600">Clinical Specialties</span>
-              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">Our Departments</h2>
-              <p className="text-sm text-slate-500">Live directory synced directly from our hospital management system</p>
+              <span className="text-xs font-bold uppercase tracking-wider text-teal-600">Clinical Specialties · Live</span>
+              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">Our Departments ({departments.length})</h2>
+              <p className="text-sm text-slate-500">Automatically updated whenever hospital departments change</p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {departments.map((d) => (
-                <div key={d.id} className="p-5 rounded-2xl bg-slate-50 border border-slate-200 med-card-hover space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <span className="w-9 h-9 rounded-xl bg-teal-50 text-teal-600 border border-teal-200 flex items-center justify-center shrink-0">
-                        <Building2 className="w-4 h-4" />
-                      </span>
-                      <h3 className="font-bold text-slate-900">{d.name}</h3>
+              {departments.map((d) => {
+                const docCount = doctors.filter((doc) => doc.department_id === d.id).length
+                return (
+                  <div key={d.id} className="p-5 rounded-2xl bg-slate-50 border border-slate-200 med-card-hover space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-9 h-9 rounded-xl bg-teal-50 text-teal-600 border border-teal-200 flex items-center justify-center shrink-0">
+                          <Building2 className="w-4 h-4" />
+                        </span>
+                        <h3 className="font-bold text-slate-900">{d.name}</h3>
+                      </div>
+                      {d.floor_location && (
+                        <span className="px-2 py-0.5 text-[11px] rounded-full bg-white border border-slate-200 text-slate-600">
+                          {d.floor_location}
+                        </span>
+                      )}
                     </div>
-                    {d.floor_location && (
-                      <span className="px-2 py-0.5 text-[11px] rounded-full bg-white border border-slate-200 text-slate-600">
-                        {d.floor_location}
-                      </span>
-                    )}
+                    <p className="text-xs text-slate-600 leading-relaxed">{d.description || 'Comprehensive outpatient and specialist care.'}</p>
+                    <p className="text-[11px] font-semibold text-teal-700">
+                      {docCount} Active {docCount === 1 ? 'Doctor' : 'Doctors'}
+                    </p>
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">{d.description || 'Comprehensive outpatient and specialist care.'}</p>
-                </div>
-              ))}
+                )
+              })}
               {!loading && departments.length === 0 && (
                 <p className="col-span-full text-center text-sm text-slate-400">Departments directory will appear here once configured.</p>
               )}
@@ -438,13 +572,13 @@ export default function PublicHospitalPage({
           </div>
         </section>
 
-        {/* Doctors Directory */}
+        {/* Live Doctors Directory with Schedules & Today's Slot Status */}
         <section id="doctors" className="max-w-7xl mx-auto px-4 sm:px-6 py-16 space-y-8">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="space-y-1.5">
-              <span className="text-xs font-bold uppercase tracking-wider text-teal-600">Meet Our Specialists</span>
-              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">Doctors & Consultation Fees</h2>
-              <p className="text-sm text-slate-500">Transparent fees and live slot booking through {telegramHandle}</p>
+              <span className="text-xs font-bold uppercase tracking-wider text-teal-600">Meet Our Specialists · Live</span>
+              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">Doctors, Fees & Live Timings ({doctors.length})</h2>
+              <p className="text-sm text-slate-500">Live availability, weekly hours, and instant slot booking via {telegramHandle}</p>
             </div>
             <a
               href={telegramUrl}
@@ -457,68 +591,96 @@ export default function PublicHospitalPage({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {doctors.map((doc) => (
-              <div key={doc.id} className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-4 med-card-hover">
-                <div className="space-y-3">
-                  <div className="flex items-start gap-3.5">
-                    <div className="w-14 h-14 rounded-2xl bg-teal-50 border border-teal-200 flex items-center justify-center overflow-hidden shrink-0">
-                      {doc.photo_url && !failedDocPhotos[doc.id] ? (
-                        <img
-                          src={resolveAssetUrl(doc.photo_url)}
-                          alt={doc.name}
-                          onError={() => setFailedDocPhotos((prev) => ({ ...prev, [doc.id]: true }))}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <Stethoscope className="w-6 h-6 text-teal-600" />
-                      )}
+            {doctors.map((doc) => {
+              const slotStatus = todaySlotsMap[doc.id]
+              const scheduleSummary = summarizeDoctorSchedules(doc.schedules)
+              return (
+                <div key={doc.id} className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-4 med-card-hover">
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-3.5 min-w-0">
+                        <div className="w-14 h-14 rounded-2xl bg-teal-50 border border-teal-200 flex items-center justify-center overflow-hidden shrink-0">
+                          {doc.photo_url && !failedDocPhotos[doc.id] ? (
+                            <img
+                              src={resolveAssetUrl(doc.photo_url)}
+                              alt={doc.name}
+                              onError={() => setFailedDocPhotos((prev) => ({ ...prev, [doc.id]: true }))}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Stethoscope className="w-6 h-6 text-teal-600" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="font-bold text-slate-900 text-base leading-tight">{doc.name}</h3>
+                          <p className="text-xs font-semibold text-teal-700 mt-0.5">{doc.specialization} · {doc.department_name}</p>
+                          <p className="text-xs text-slate-500 mt-0.5">{doc.qualification} · {doc.experience_years} yrs exp</p>
+                        </div>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <h3 className="font-bold text-slate-900 text-base leading-tight">{doc.name}</h3>
-                      <p className="text-xs font-semibold text-teal-700 mt-0.5">{doc.specialization} · {doc.department_name}</p>
-                      <p className="text-xs text-slate-500 mt-0.5">{doc.qualification} · {doc.experience_years} yrs exp</p>
+
+                    {slotStatus && (
+                      <div
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                          slotStatus.openCount > 0
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-slate-100 text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${slotStatus.openCount > 0 ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                        {slotStatus.openCount > 0
+                          ? `${slotStatus.openCount} slot(s) available today`
+                          : slotStatus.reason || 'Closed / No slots left today'}
+                      </div>
+                    )}
+
+                    {doc.bio && <p className="text-xs text-slate-600 leading-relaxed">{doc.bio}</p>}
+
+                    <div className="text-[11px] text-slate-600 flex items-start gap-1.5 bg-slate-50 px-3 py-2 rounded-lg">
+                      <Clock className="w-3.5 h-3.5 text-teal-600 shrink-0 mt-0.5" />
+                      <span>{scheduleSummary}</span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 text-xs bg-slate-50 p-3 rounded-xl">
+                      <div>
+                        <span className="text-slate-500 block">Consultation</span>
+                        <strong className="text-slate-900">₹{doc.consultation_fee}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Follow-up</span>
+                        <strong className="text-slate-900">₹{doc.follow_up_fee}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Slot Time</span>
+                        <strong className="text-slate-900">{doc.appointment_duration_mins} min</strong>
+                      </div>
                     </div>
                   </div>
-                  {doc.bio && <p className="text-xs text-slate-600 leading-relaxed">{doc.bio}</p>}
-                  <div className="grid grid-cols-3 gap-2 text-xs bg-slate-50 p-3 rounded-xl">
-                    <div>
-                      <span className="text-slate-500 block">Consultation</span>
-                      <strong className="text-slate-900">₹{doc.consultation_fee}</strong>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Follow-up</span>
-                      <strong className="text-slate-900">₹{doc.follow_up_fee}</strong>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Slot Time</span>
-                      <strong className="text-slate-900">{doc.appointment_duration_mins} min</strong>
-                    </div>
-                  </div>
+                  <a
+                    href={telegramUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-50 hover:bg-teal-600 text-teal-700 hover:text-white border border-teal-200 text-xs font-semibold transition"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    Book {doc.name} on Telegram
+                  </a>
                 </div>
-                <a
-                  href={telegramUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-50 hover:bg-teal-600 text-teal-700 hover:text-white border border-teal-200 text-xs font-semibold transition"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  Book {doc.name} on Telegram
-                </a>
-              </div>
-            ))}
+              )
+            })}
             {!loading && doctors.length === 0 && (
               <p className="col-span-full text-center text-sm text-slate-400">Active doctors will appear here once added.</p>
             )}
           </div>
         </section>
 
-        {/* Facilities, Timings, Holidays & Policy */}
+        {/* Live Facilities, Timings, Holidays & Rules */}
         <section id="timings" className="bg-white border-t border-slate-200 py-16">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="bg-slate-50 rounded-2xl border border-slate-200 p-6 space-y-4 med-card-hover">
               <div className="flex items-center gap-2.5">
                 <Clock className="w-5 h-5 text-teal-600" />
-                <h3 className="font-bold text-slate-900">OPD Opening Timings</h3>
+                <h3 className="font-bold text-slate-900">OPD Opening Timings (Live)</h3>
               </div>
               <div className="space-y-2 text-sm">
                 {DAY_ORDER.map(({ key, label }) => {
@@ -565,7 +727,7 @@ export default function PublicHospitalPage({
               <div className="space-y-3">
                 <div className="flex items-center gap-2.5">
                   <ShieldCheck className="w-5 h-5 text-indigo-600" />
-                  <h3 className="font-bold text-slate-900">Policies & Patient Privacy</h3>
+                  <h3 className="font-bold text-slate-900">Booking Rules & Privacy</h3>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
                   {hospital?.policies_summary ||
@@ -589,6 +751,30 @@ export default function PublicHospitalPage({
             </div>
           </div>
         </section>
+
+        {/* Live Hospital Policies, Insurance & FAQs (synced from Knowledge Base) */}
+        {publicPolicies.length > 0 && (
+          <section id="policies" className="max-w-7xl mx-auto px-4 sm:px-6 py-16 space-y-8">
+            <div className="text-center max-w-2xl mx-auto space-y-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-teal-600">Hospital Policies & Info · Live</span>
+              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">Policies, Insurance & Patient Guides</h2>
+              <p className="text-sm text-slate-500">Live approved updates published directly by hospital management</p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {publicPolicies.map((doc) => (
+                <div key={doc.id} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2.5 med-card-hover">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-bold text-slate-900 text-sm sm:text-base">{doc.title}</h3>
+                    <span className="px-2.5 py-0.5 text-[11px] font-semibold rounded-full bg-teal-50 text-teal-700 border border-teal-200">
+                      {doc.category}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-line">{doc.content_text}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </main>
 
       {/* Footer */}
@@ -637,7 +823,7 @@ export default function PublicHospitalPage({
                 <ShieldCheck className="w-5 h-5 text-teal-600" />
                 <div>
                   <h2 className="text-lg font-bold text-slate-900">Privacy Policy & Terms of Use</h2>
-                  <p className="text-xs text-slate-500">{hospName} · Last updated December 2026</p>
+                  <p className="text-xs text-slate-500">{hospName} · Live Policy · Last updated December 2026</p>
                 </div>
               </div>
               <button

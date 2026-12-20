@@ -556,3 +556,18 @@ def test_management_login_and_strict_verify(client):
 
     up_bad = client.post("/api/hospital/logo", files={"file": ("logo.svg", b"<svg/>", "image/svg+xml")})
     assert up_bad.status_code == 400
+
+    # Public knowledge endpoint returns approved manual policies/FAQs and excludes system_sync & drafts
+    pub_kb = client.get("/api/knowledge/public")
+    assert pub_kb.status_code == 200
+    pub_docs = pub_kb.json()
+    assert len(pub_docs) > 0
+    assert all(d["title"] != "Active Doctors & Consultation Fees Directory" for d in pub_docs)
+
+    draft_res = client.post(
+        "/api/knowledge",
+        json={"title": "Internal Draft Note", "category": "Policy", "content_text": "Hidden", "status": "draft"},
+    )
+    assert draft_res.status_code == 200
+    pub_after = client.get("/api/knowledge/public").json()
+    assert all(d["title"] != "Internal Draft Note" for d in pub_after)

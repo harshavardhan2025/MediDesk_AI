@@ -20,6 +20,30 @@ ALLOWED_KB_STATUSES = {"approved", "draft", "archived", "pending"}
 router = APIRouter(prefix="/api/knowledge", tags=["AI Knowledge Base (RAG)"])
 
 
+@router.get("/public")
+def list_public_knowledge(db: Session = Depends(get_db)):
+    """Return approved hospital policies, insurance, facilities & FAQs for the public website (no drafts or system_sync)."""
+    docs = (
+        db.query(KnowledgeDocument)
+        .filter(
+            KnowledgeDocument.status == "approved",
+            KnowledgeDocument.source_type != "system_sync",
+        )
+        .order_by(KnowledgeDocument.category.asc(), KnowledgeDocument.updated_at.desc())
+        .all()
+    )
+    return [
+        {
+            "id": d.id,
+            "title": d.title,
+            "category": d.category,
+            "content_text": d.content_text,
+            "updated_at": d.updated_at,
+        }
+        for d in docs
+    ]
+
+
 @router.get("")
 def list_documents(db: Session = Depends(get_db), _staff: StaffUser = Depends(get_current_staff)):
     docs = db.query(KnowledgeDocument).order_by(KnowledgeDocument.updated_at.desc()).all()
