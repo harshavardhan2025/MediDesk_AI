@@ -1,5 +1,4 @@
 import base64
-import shutil
 from datetime import date, time
 from pathlib import Path
 from typing import Optional
@@ -7,7 +6,6 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.database import get_db
 from app.models import (
     Department,

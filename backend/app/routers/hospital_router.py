@@ -1,5 +1,4 @@
 import base64
-import shutil
 from pathlib import Path
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
@@ -8,7 +7,7 @@ from app.config import get_settings
 from app.database import get_db
 from app.models import Department, Hospital, HospitalPolicy, StaffUser
 from app.schemas import DepartmentCreate, DepartmentUpdate, HospitalUpdate, PolicyUpdate
-from app.security import get_current_staff, record_audit_log, require_roles
+from app.security import record_audit_log, require_roles
 from app.ws import ws_manager
 
 ALLOWED_IMAGE_EXTS = {
