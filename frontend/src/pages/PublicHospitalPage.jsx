@@ -63,6 +63,8 @@ export default function PublicHospitalPage({
   const [doctors, setDoctors] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
+  const [logoFailed, setLogoFailed] = useState(false)
+  const [failedDocPhotos, setFailedDocPhotos] = useState({})
 
   const [showPrivacyModal, setShowPrivacyModal] = useState(() => window.location.hash === '#privacy')
   const [showLoginModal, setShowLoginModal] = useState(initialShowLogin)
@@ -88,6 +90,7 @@ export default function PublicHospitalPage({
       .then(([h, deps, docs]) => {
         if (!active) return
         setHospital(h)
+        setLogoFailed(false)
         setDepartments((deps || []).filter((d) => d.is_active))
         setDoctors(docs || [])
       })
@@ -159,12 +162,13 @@ export default function PublicHospitalPage({
       <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <a href="#top" className="flex items-center gap-2.5 shrink-0">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-teal-500 to-cyan-600 flex items-center justify-center text-white shadow-md shadow-teal-500/25 overflow-hidden">
-              {hospital?.logo_url ? (
-                <img src={resolveAssetUrl(hospital.logo_url)} alt={hospName} className="w-full h-full object-cover" />
-              ) : (
-                <Activity className="w-5 h-5" />
-              )}
+            <div className="w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center shadow-md shadow-teal-500/20 overflow-hidden shrink-0">
+              <img
+                src={hospital?.logo_url && !logoFailed ? resolveAssetUrl(hospital.logo_url) : '/hospital-logo.jpg'}
+                alt={hospName}
+                onError={() => setLogoFailed(true)}
+                className="w-full h-full object-cover"
+              />
             </div>
             <div>
               <span className="font-bold text-slate-900 text-sm sm:text-base leading-tight block">{hospName}</span>
@@ -458,8 +462,13 @@ export default function PublicHospitalPage({
                 <div className="space-y-3">
                   <div className="flex items-start gap-3.5">
                     <div className="w-14 h-14 rounded-2xl bg-teal-50 border border-teal-200 flex items-center justify-center overflow-hidden shrink-0">
-                      {doc.photo_url ? (
-                        <img src={resolveAssetUrl(doc.photo_url)} alt={doc.name} className="w-full h-full object-cover" />
+                      {doc.photo_url && !failedDocPhotos[doc.id] ? (
+                        <img
+                          src={resolveAssetUrl(doc.photo_url)}
+                          alt={doc.name}
+                          onError={() => setFailedDocPhotos((prev) => ({ ...prev, [doc.id]: true }))}
+                          className="w-full h-full object-cover"
+                        />
                       ) : (
                         <Stethoscope className="w-6 h-6 text-teal-600" />
                       )}
@@ -587,11 +596,19 @@ export default function PublicHospitalPage({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 text-white font-bold">
-              <Activity className="w-4 h-4 text-teal-400" />
+              <img
+                src={hospital?.logo_url && !logoFailed ? resolveAssetUrl(hospital.logo_url) : '/hospital-logo.jpg'}
+                alt={hospName}
+                onError={() => setLogoFailed(true)}
+                className="w-6 h-6 rounded-md object-cover bg-white"
+              />
               <span>{hospName}</span>
             </div>
             <p className="text-xs text-slate-400">{address} · Emergency: {emergency}</p>
             <p className="text-xs text-slate-500">© {new Date().getFullYear()} {hospName}. All rights reserved.</p>
+            <p className="text-[11px] text-amber-300/90">
+              Built for educational and study purposes as a software development project — not a real operational hospital.
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-4 text-xs font-medium">
             <a href={telegramUrl} target="_blank" rel="noopener noreferrer" className="text-teal-400 hover:text-teal-300 inline-flex items-center gap-1">
@@ -687,6 +704,15 @@ export default function PublicHospitalPage({
                   <strong>not</strong> provide medical diagnoses or prescriptions. If you experience chest pain, severe
                   bleeding, difficulty breathing, unconsciousness, or any medical emergency, immediately call{' '}
                   <strong>{emergency}</strong> or visit the nearest Emergency Department.
+                </p>
+              </section>
+
+              <section className="space-y-1.5 p-3.5 rounded-xl bg-amber-50 border border-amber-200">
+                <h3 className="font-bold text-amber-900">Educational / Study Project Notice</h3>
+                <p className="text-amber-800 text-xs leading-relaxed">
+                  This website and Telegram AI appointment system are built strictly for educational and study
+                  purposes as a software project demonstration. {hospName} and its sample doctor directory are
+                  demonstration data and not a real clinical hospital service.
                 </p>
               </section>
 

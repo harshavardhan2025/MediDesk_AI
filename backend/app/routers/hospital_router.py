@@ -1,3 +1,4 @@
+import base64
 import shutil
 from pathlib import Path
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -10,7 +11,14 @@ from app.schemas import DepartmentCreate, DepartmentUpdate, HospitalUpdate, Poli
 from app.security import get_current_staff, record_audit_log, require_roles
 from app.ws import ws_manager
 
-ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+ALLOWED_IMAGE_EXTS = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+MAX_IMAGE_BYTES = 2 * 1024 * 1024
 
 router = APIRouter(prefix="/api/hospital", tags=["Hospital & Departments"])
 
@@ -76,20 +84,18 @@ def upload_hospital_logo(
     hospital = db.query(Hospital).first()
     if not hospital:
         raise HTTPException(status_code=404, detail="Hospital not found")
-    settings = get_settings()
     ext = Path(file.filename or "logo.png").suffix.lower() or ".png"
-    if ext not in ALLOWED_IMAGE_EXTS:
+    mime = ALLOWED_IMAGE_EXTS.get(ext)
+    if not mime:
         raise HTTPException(status_code=400, detail="Unsupported image format. Use PNG, JPG, JPEG, WEBP, or GIF.")
-    dest = Path(settings.UPLOAD_DIR) / f"hospital_logo{ext}"
-    for old_file in Path(settings.UPLOAD_DIR).glob("hospital_logo.*"):
-        if old_file != dest and old_file.is_file():
-            try:
-                old_file.unlink()
-            except OSError:
-                pass
-    with dest.open("wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-    hospital.logo_url = f"/uploads/{dest.name}"
+    raw = file.file.read(MAX_IMAGE_BYTES + 1)
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=400, detail="Image too large. Maximum allowed size is 2 MB.")
+    if not raw:
+        raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
+    # Persist as data URL in DB so it survives ephemeral hosting restarts/redeploys
+    encoded = base64.b64encode(raw).decode("ascii")
+    hospital.logo_url = f"data:{mime};base64,{encoded}"
     record_audit_log(db, "hospital_logo_updated", "hospital", str(hospital.id), staff.id)
     db.commit()
     ws_manager.broadcast_sync("hospital_updated", {"id": hospital.id})

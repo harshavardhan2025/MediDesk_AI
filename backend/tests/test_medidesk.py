@@ -546,3 +546,13 @@ def test_management_login_and_strict_verify(client):
     hosp = client.get("/api/hospital")
     assert hosp.status_code == 200
     assert hosp.json()["telegram_url"].startswith("https://t.me/")
+
+    # Logo upload persists as base64 data URL (survives ephemeral filesystems)
+    tiny_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+    up_ok = client.post("/api/hospital/logo", files={"file": ("logo.png", tiny_png, "image/png")})
+    assert up_ok.status_code == 200
+    assert up_ok.json()["logo_url"].startswith("data:image/png;base64,")
+    assert client.get("/api/hospital").json()["logo_url"].startswith("data:image/png;base64,")
+
+    up_bad = client.post("/api/hospital/logo", files={"file": ("logo.svg", b"<svg/>", "image/svg+xml")})
+    assert up_bad.status_code == 400

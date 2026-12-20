@@ -63,3 +63,11 @@ def init_db():
         if col_name not in existing_cols:
             with engine.begin() as conn:
                 conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}"))
+
+    if not is_sqlite:
+        for table_name, col_name in (("hospitals", "logo_url"), ("doctors", "photo_url")):
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE {table_name} ALTER COLUMN {col_name} TYPE TEXT"))
+            except Exception:
+                pass

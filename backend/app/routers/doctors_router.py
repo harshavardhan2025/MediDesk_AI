@@ -1,3 +1,4 @@
+import base64
 import shutil
 from datetime import date, time
 from pathlib import Path
@@ -29,7 +30,14 @@ from app.services.rag import sync_doctors_to_rag
 from app.services.scheduling import flag_affected_appointments, get_doctor_slots_for_date
 from app.ws import ws_manager
 
-ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+ALLOWED_IMAGE_EXTS = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+MAX_IMAGE_BYTES = 2 * 1024 * 1024
 
 router = APIRouter(prefix="/api/doctors", tags=["Doctors & Schedules"])
 
@@ -168,20 +176,17 @@ def upload_doctor_photo(
     doc = db.query(Doctor).filter(Doctor.id == doctor_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Doctor not found")
-    settings = get_settings()
     ext = Path(file.filename or "photo.png").suffix.lower() or ".png"
-    if ext not in ALLOWED_IMAGE_EXTS:
+    mime = ALLOWED_IMAGE_EXTS.get(ext)
+    if not mime:
         raise HTTPException(status_code=400, detail="Unsupported image format. Use PNG, JPG, JPEG, WEBP, or GIF.")
-    dest = Path(settings.UPLOAD_DIR) / f"doctor_{doctor_id}{ext}"
-    for old_file in Path(settings.UPLOAD_DIR).glob(f"doctor_{doctor_id}.*"):
-        if old_file != dest and old_file.is_file():
-            try:
-                old_file.unlink()
-            except OSError:
-                pass
-    with dest.open("wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-    doc.photo_url = f"/uploads/{dest.name}"
+    raw = file.file.read(MAX_IMAGE_BYTES + 1)
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=400, detail="Image too large. Maximum allowed size is 2 MB.")
+    if not raw:
+        raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
+    encoded = base64.b64encode(raw).decode("ascii")
+    doc.photo_url = f"data:{mime};base64,{encoded}"
     record_audit_log(db, "doctor_photo_updated", "doctor", str(doc.id), staff.id)
     db.commit()
     ws_manager.broadcast_sync("doctor_updated", {"id": doc.id})

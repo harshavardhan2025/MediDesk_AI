@@ -22,6 +22,7 @@ export default function DoctorsPage({ refreshSignal }) {
   })
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const [failedPhotos, setFailedPhotos] = useState({})
 
   const load = async () => {
     setError('')
@@ -157,6 +158,7 @@ export default function DoctorsPage({ refreshSignal }) {
       fd.append('file', file)
       await apiFetch(`/api/doctors/${docId}/photo`, { method: 'POST', body: fd })
       setNotice('Doctor photo updated.')
+      setFailedPhotos((prev) => ({ ...prev, [docId]: false }))
       load()
     } catch (err) {
       setError(err.message)
@@ -204,8 +206,13 @@ export default function DoctorsPage({ refreshSignal }) {
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 rounded-full bg-teal-50 border border-teal-200 flex items-center justify-center overflow-hidden shrink-0">
-                  {doc.photo_url ? (
-                    <img src={resolveAssetUrl(doc.photo_url)} alt={doc.name} className="w-full h-full object-cover" />
+                  {doc.photo_url && !failedPhotos[doc.id] ? (
+                    <img
+                      src={resolveAssetUrl(doc.photo_url)}
+                      alt={doc.name}
+                      onError={() => setFailedPhotos((prev) => ({ ...prev, [doc.id]: true }))}
+                      className="w-full h-full object-cover"
+                    />
                   ) : (
                     <Stethoscope className="w-5 h-5 text-teal-600" />
                   )}

@@ -29,7 +29,7 @@ class Hospital(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(200), nullable=False)
-    logo_url = Column(String(500), nullable=True)
+    logo_url = Column(Text, nullable=True)
     address = Column(Text, nullable=False, default="")
     contact_phone = Column(String(50), nullable=False, default="")
     contact_email = Column(String(150), nullable=False, default="")
@@ -72,7 +72,7 @@ class Doctor(Base):
     hospital_id = Column(Integer, ForeignKey("hospitals.id", ondelete="CASCADE"), nullable=False)
     department_id = Column(Integer, ForeignKey("departments.id", ondelete="SET NULL"), nullable=True)
     name = Column(String(180), nullable=False, index=True)
-    photo_url = Column(String(500), nullable=True)
+    photo_url = Column(Text, nullable=True)
     qualification = Column(String(200), nullable=False, default="")
     specialization = Column(String(180), nullable=False, default="")
     experience_years = Column(Integer, nullable=False, default=0)

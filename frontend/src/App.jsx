@@ -222,8 +222,8 @@ export default function App() {
     <div className={`h-screen overflow-hidden flex bg-slate-50 ${darkMode ? 'dark-theme' : ''}`}>
       <aside className="w-64 bg-slate-900 text-slate-200 flex flex-col shrink-0">
         <div className="p-5 border-b border-slate-800 flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-teal-400 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-teal-500/30">
-            <Activity className="w-5 h-5" />
+          <div className="w-9 h-9 rounded-xl bg-white flex items-center justify-center shadow-lg shadow-teal-500/25 overflow-hidden shrink-0">
+            <img src="/hospital-logo.jpg" alt="MediDesk" className="w-full h-full object-cover" />
           </div>
           <div>
             <h1 className="font-bold text-white leading-tight">MediDesk</h1>

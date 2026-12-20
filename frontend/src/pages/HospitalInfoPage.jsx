@@ -18,12 +18,14 @@ export default function HospitalInfoPage() {
   const [newHoliday, setNewHoliday] = useState({ date: '', name: '' })
   const [msg, setMsg] = useState('')
   const [error, setError] = useState('')
+  const [logoFailed, setLogoFailed] = useState(false)
 
   const load = async () => {
     setError('')
     try {
       const data = await apiFetch('/api/hospital')
       setHospital(data)
+      setLogoFailed(false)
     } catch (err) {
       setError(err.message || 'Failed to load hospital details.')
     }
@@ -68,7 +70,8 @@ export default function HospitalInfoPage() {
       fd.append('file', file)
       const res = await apiFetch('/api/hospital/logo', { method: 'POST', body: fd })
       setHospital({ ...hospital, logo_url: res.logo_url })
-      setMsg('Logo uploaded.')
+      setLogoFailed(false)
+      setMsg('Logo uploaded and saved to database.')
     } catch (err) {
       setError(err.message)
     } finally {
@@ -101,12 +104,13 @@ export default function HospitalInfoPage() {
     <form onSubmit={save} className="space-y-6 max-w-5xl">
       <div className="flex flex-wrap items-center justify-between gap-4 bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-xl bg-teal-50 border border-teal-200 flex items-center justify-center overflow-hidden shrink-0">
-            {hospital.logo_url ? (
-              <img src={resolveAssetUrl(hospital.logo_url)} alt="Logo" className="w-full h-full object-cover" />
-            ) : (
-              <Building2 className="w-6 h-6 text-teal-600" />
-            )}
+          <div className="w-12 h-12 rounded-xl bg-white border border-teal-200 flex items-center justify-center overflow-hidden shrink-0">
+            <img
+              src={hospital.logo_url && !logoFailed ? resolveAssetUrl(hospital.logo_url) : '/hospital-logo.jpg'}
+              alt="Hospital Logo"
+              onError={() => setLogoFailed(true)}
+              className="w-full h-full object-cover"
+            />
           </div>
           <div>
             <h2 className="text-lg font-semibold text-slate-900">Hospital Information Management</h2>
