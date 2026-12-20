@@ -130,9 +130,9 @@ def get_doctor_slots_for_date(
 
     duration = max(5, doctor.appointment_duration_mins or 15)
     sessions = []
-    if sched.morning_start and sched.morning_end:
+    if sched.morning_start and sched.morning_end and _to_minutes(sched.morning_start) < _to_minutes(sched.morning_end):
         sessions.append(("morning", sched.morning_start, sched.morning_end))
-    if sched.evening_start and sched.evening_end:
+    if sched.evening_start and sched.evening_end and _to_minutes(sched.evening_start) < _to_minutes(sched.evening_end):
         sessions.append(("evening", sched.evening_start, sched.evening_end))
 
     if not sessions:
@@ -210,6 +210,12 @@ def validate_slot_for_booking(
         closed, reason = _is_hospital_closed(hospital, target_date)
         if closed:
             return False, None, reason
+        policy = db.query(HospitalPolicy).filter(HospitalPolicy.hospital_id == hospital.id).first()
+        if policy:
+            if not policy.allow_same_day_booking and target_date == today:
+                return False, None, "Same-day booking is disabled by hospital policy."
+            if (target_date - today).days > policy.max_advance_booking_days:
+                return False, None, f"Cannot book more than {policy.max_advance_booking_days} days in advance."
 
     leaves = (
         db.query(DoctorLeave)
@@ -290,7 +296,7 @@ def flag_affected_appointments(
     target_date: Optional[date] = None,
 ) -> int:
     """Flag existing future active appointments when doctor availability changes, never deleting them."""
-    today = date.today()
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     query = db.query(Appointment).filter(
         Appointment.doctor_id == doctor_id,
         Appointment.status.in_(ACTIVE_APPOINTMENT_STATUSES),

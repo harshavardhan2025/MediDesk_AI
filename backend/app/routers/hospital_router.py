@@ -8,6 +8,9 @@ from app.database import get_db
 from app.models import Department, Hospital, HospitalPolicy, StaffUser
 from app.schemas import DepartmentCreate, DepartmentUpdate, HospitalUpdate, PolicyUpdate
 from app.security import get_current_staff, record_audit_log, require_roles
+from app.ws import ws_manager
+
+ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
 router = APIRouter(prefix="/api/hospital", tags=["Hospital & Departments"])
 
@@ -56,6 +59,7 @@ def update_hospital_info(
         setattr(hospital, k, v)
     record_audit_log(db, "hospital_updated", "hospital", str(hospital.id), staff.id, updates)
     db.commit()
+    ws_manager.broadcast_sync("hospital_updated", {"id": hospital.id})
     return get_hospital_info(db)
 
 
@@ -69,13 +73,22 @@ def upload_hospital_logo(
     if not hospital:
         raise HTTPException(status_code=404, detail="Hospital not found")
     settings = get_settings()
-    ext = Path(file.filename or "logo.png").suffix or ".png"
+    ext = Path(file.filename or "logo.png").suffix.lower() or ".png"
+    if ext not in ALLOWED_IMAGE_EXTS:
+        raise HTTPException(status_code=400, detail="Unsupported image format. Use PNG, JPG, JPEG, WEBP, or GIF.")
     dest = Path(settings.UPLOAD_DIR) / f"hospital_logo{ext}"
+    for old_file in Path(settings.UPLOAD_DIR).glob("hospital_logo.*"):
+        if old_file != dest and old_file.is_file():
+            try:
+                old_file.unlink()
+            except OSError:
+                pass
     with dest.open("wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
     hospital.logo_url = f"/uploads/{dest.name}"
     record_audit_log(db, "hospital_logo_updated", "hospital", str(hospital.id), staff.id)
     db.commit()
+    ws_manager.broadcast_sync("hospital_updated", {"id": hospital.id})
     return {"logo_url": hospital.logo_url}
 
 
@@ -97,6 +110,7 @@ def update_hospital_policies(
         setattr(policy, k, v)
     record_audit_log(db, "hospital_policy_updated", "hospital_policy", str(hospital.id), staff.id, updates)
     db.commit()
+    ws_manager.broadcast_sync("hospital_updated", {"id": hospital.id})
     return get_hospital_info(db)["policy_config"]
 
 
@@ -125,13 +139,17 @@ def create_department(
     hospital = db.query(Hospital).first()
     if not hospital:
         raise HTTPException(status_code=404, detail="Hospital not found")
-    if db.query(Department).filter(Department.hospital_id == hospital.id, Department.name == payload.name.strip()).first():
+    clean_name = payload.name.strip()
+    if db.query(Department).filter(Department.hospital_id == hospital.id, Department.name == clean_name).first():
         raise HTTPException(status_code=400, detail="Department already exists")
-    dept = Department(hospital_id=hospital.id, **payload.model_dump())
+    dept_data = payload.model_dump()
+    dept_data["name"] = clean_name
+    dept = Department(hospital_id=hospital.id, **dept_data)
     db.add(dept)
     db.flush()
     record_audit_log(db, "department_created", "department", str(dept.id), staff.id, {"name": dept.name})
     db.commit()
+    ws_manager.broadcast_sync("doctor_updated", {"department_id": dept.id})
     db.refresh(dept)
     return {"id": dept.id, "name": dept.name, "description": dept.description, "floor_location": dept.floor_location, "is_active": dept.is_active}
 
@@ -151,6 +169,7 @@ def update_department(
         setattr(dept, k, v)
     record_audit_log(db, "department_updated", "department", str(dept.id), staff.id, updates)
     db.commit()
+    ws_manager.broadcast_sync("doctor_updated", {"department_id": dept.id})
     return {"id": dept.id, "name": dept.name, "description": dept.description, "floor_location": dept.floor_location, "is_active": dept.is_active}
 
 
@@ -166,4 +185,5 @@ def delete_department(
     dept.is_active = False
     record_audit_log(db, "department_deactivated", "department", str(dept.id), staff.id)
     db.commit()
+    ws_manager.broadcast_sync("doctor_updated", {"department_id": dept.id})
     return {"message": "Department deactivated"}

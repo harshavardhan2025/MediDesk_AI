@@ -134,7 +134,7 @@ def review_cancellation_request(
     if not appt:
         raise BookingError("Associated appointment not found.", 404)
 
-    now_dt = datetime.now()
+    now_dt = datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
     action_clean = action.strip().lower()
     if action_clean == "approve":
         req.status = "Approved"
@@ -193,7 +193,7 @@ def direct_cancel_appointment(
     appt.status = "Cancelled"
     appt.needs_reschedule_attention = False
     cancel_reminders_for_appointment(db, appt.id, reason="Direct staff cancellation")
-    now_dt = datetime.now()
+    now_dt = datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
 
     req = CancellationRequest(
         appointment_id=appt.id,

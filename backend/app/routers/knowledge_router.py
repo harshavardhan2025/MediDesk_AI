@@ -1,4 +1,5 @@
 import shutil
+import uuid
 from pathlib import Path
 from typing import Optional
 
@@ -11,6 +12,10 @@ from app.models import Hospital, KnowledgeDocument, StaffUser
 from app.schemas import KnowledgeDocCreate
 from app.security import get_current_staff, record_audit_log, require_roles
 from app.services.rag import extract_text_from_pdf, index_knowledge_document, search_knowledge_base
+from app.ws import ws_manager
+
+ALLOWED_KB_EXTS = {".pdf", ".txt", ".md"}
+ALLOWED_KB_STATUSES = {"approved", "draft", "archived", "pending"}
 
 router = APIRouter(prefix="/api/knowledge", tags=["AI Knowledge Base (RAG)"])
 
@@ -56,6 +61,7 @@ def create_knowledge_doc(
     chunks = index_knowledge_document(db, doc)
     record_audit_log(db, "knowledge_doc_created", "knowledge_document", str(doc.id), staff.id, {"chunks": chunks})
     db.commit()
+    ws_manager.broadcast_sync("knowledge_updated", {"id": doc.id})
     return {"id": doc.id, "title": doc.title, "chunk_count": chunks, "status": doc.status}
 
 
@@ -74,11 +80,14 @@ def upload_knowledge_file(
 
     settings = get_settings()
     filename = Path(file.filename or "document.txt").name
-    dest = Path(settings.UPLOAD_DIR) / f"kb_{filename}"
+    ext = Path(filename).suffix.lower()
+    if ext not in ALLOWED_KB_EXTS:
+        raise HTTPException(status_code=400, detail="Unsupported file type. Upload a .pdf, .txt, or .md file.")
+    dest = Path(settings.UPLOAD_DIR) / f"kb_{uuid.uuid4().hex[:8]}_{filename}"
     with dest.open("wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
-    if dest.suffix.lower() == ".pdf":
+    if ext == ".pdf":
         text = extract_text_from_pdf(dest)
         source_type = "pdf"
     else:
@@ -92,7 +101,7 @@ def upload_knowledge_file(
         source_type=source_type,
         file_path=str(dest),
         content_text=text,
-        status=status,
+        status=status if status in ALLOWED_KB_STATUSES else "approved",
     )
     db.add(doc)
     db.commit()
@@ -100,6 +109,7 @@ def upload_knowledge_file(
     chunks = index_knowledge_document(db, doc)
     record_audit_log(db, "knowledge_doc_uploaded", "knowledge_document", str(doc.id), staff.id, {"chunks": chunks})
     db.commit()
+    ws_manager.broadcast_sync("knowledge_updated", {"id": doc.id})
     return {"id": doc.id, "title": doc.title, "chunk_count": chunks, "status": doc.status}
 
 
@@ -120,6 +130,7 @@ def update_knowledge_doc(
     chunks = index_knowledge_document(db, doc)
     record_audit_log(db, "knowledge_doc_updated", "knowledge_document", str(doc.id), staff.id, {"chunks": chunks})
     db.commit()
+    ws_manager.broadcast_sync("knowledge_updated", {"id": doc.id})
     return {"id": doc.id, "title": doc.title, "chunk_count": chunks, "status": doc.status}
 
 
@@ -133,10 +144,13 @@ def update_doc_status(
     doc = db.query(KnowledgeDocument).filter(KnowledgeDocument.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+    if status not in ALLOWED_KB_STATUSES:
+        raise HTTPException(status_code=400, detail=f"Invalid status '{status}'.")
     doc.status = status
     chunks = index_knowledge_document(db, doc)
     record_audit_log(db, "knowledge_doc_status", "knowledge_document", str(doc.id), staff.id, {"status": status, "chunks": chunks})
     db.commit()
+    ws_manager.broadcast_sync("knowledge_updated", {"id": doc.id})
     return {"id": doc.id, "status": doc.status, "chunk_count": chunks}
 
 
@@ -149,9 +163,18 @@ def delete_doc(
     doc = db.query(KnowledgeDocument).filter(KnowledgeDocument.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+    file_path = doc.file_path
     db.delete(doc)
     record_audit_log(db, "knowledge_doc_deleted", "knowledge_document", str(doc_id), staff.id)
     db.commit()
+    if file_path:
+        try:
+            p = Path(file_path)
+            if p.is_file():
+                p.unlink()
+        except OSError:
+            pass
+    ws_manager.broadcast_sync("knowledge_updated", {"id": doc_id})
     return {"message": "Document deleted"}
 
 

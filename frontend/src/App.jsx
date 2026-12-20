@@ -43,9 +43,14 @@ export default function App() {
     hospital_rules: 'hospital',
     ai_bot: 'telegram',
   })
+  const [apptFlaggedPreset, setApptFlaggedPreset] = useState(false)
   const [wsConnected, setWsConnected] = useState(false)
   const [refreshSignal, setRefreshSignal] = useState(0)
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('medidesk_theme') === 'dark')
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark-theme', darkMode)
+  }, [darkMode])
 
   const toggleTheme = () => {
     setDarkMode((prev) => {
@@ -53,6 +58,13 @@ export default function App() {
       localStorage.setItem('medidesk_theme', next ? 'dark' : 'light')
       return next
     })
+  }
+
+  const navigate = (tabId, options = {}) => {
+    if (tabId === 'appointments') {
+      setApptFlaggedPreset(Boolean(options.flaggedOnly))
+    }
+    setActiveTab(tabId)
   }
 
   useEffect(() => {
@@ -65,7 +77,10 @@ export default function App() {
       ws = connectDashboardWS(() => {
         setRefreshSignal((s) => s + 1)
       })
-      if (!ws) return
+      if (!ws) {
+        retryTimer = setTimeout(connect, 5000)
+        return
+      }
       ws.onopen = () => setWsConnected(true)
       ws.onclose = () => {
         setWsConnected(false)
@@ -74,7 +89,7 @@ export default function App() {
         }
       }
       ws.onerror = () => {
-        if (ws && typeof ws.close === 'function') ws.close()
+        if (ws && ws.readyState === WebSocket.OPEN) ws.close()
       }
     }
 
@@ -89,14 +104,15 @@ export default function App() {
   const activeItem = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0]
 
   const renderTabButtons = (groupKey, tabs) => (
-    <div className="inline-flex bg-white p-1 rounded-xl border border-slate-200 shadow-sm mb-5">
+    <div className="inline-flex flex-wrap bg-white p-1 rounded-xl border border-slate-200 shadow-sm mb-5 gap-1">
       {tabs.map((t) => {
         const isActive = subTab[groupKey] === t.id
         return (
           <button
             key={t.id}
+            type="button"
             onClick={() => setSubTab((prev) => ({ ...prev, [groupKey]: t.id }))}
-            className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+            className={`px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition ${
               isActive ? 'bg-teal-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -127,7 +143,8 @@ export default function App() {
             return (
               <button
                 key={item.id}
-                onClick={() => setActiveTab(item.id)}
+                type="button"
+                onClick={() => navigate(item.id)}
                 className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
                   active
                     ? 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white shadow-md shadow-teal-900/30'
@@ -163,7 +180,7 @@ export default function App() {
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="bg-white/90 backdrop-blur-md border-b border-slate-200 px-6 py-4 flex items-center justify-between">
+        <header className="bg-white/90 backdrop-blur-md border-b border-slate-200 px-6 py-4 flex items-center justify-between shrink-0">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">{activeItem.label}</h2>
             <p className="text-xs text-slate-500">MediDesk Hospital Management & Agentic AI Platform</p>
@@ -182,42 +199,48 @@ export default function App() {
 
         <main className="flex-1 p-6 overflow-y-auto">
           <div className="max-w-7xl mx-auto">
-          {activeTab === 'overview' && <OverviewPage onNavigate={setActiveTab} refreshSignal={refreshSignal} />}
-          {activeTab === 'appointments' && <AppointmentsPage refreshSignal={refreshSignal} />}
-          {activeTab === 'doctors' && <DoctorsPage />}
-          {activeTab === 'schedules' && <SchedulesPage />}
-          {activeTab === 'patients_payments' && (
-            <div>
-              {renderTabButtons('patients_payments', [
-                { id: 'patients', label: 'Patients Directory' },
-                { id: 'payments', label: 'Fees & Payments' },
-              ])}
-              {subTab.patients_payments === 'patients' ? <PatientsPage /> : <PaymentsPage />}
-            </div>
-          )}
-          {activeTab === 'analytics' && <AnalyticsPage />}
-          {activeTab === 'hospital_rules' && (
-            <div>
-              {renderTabButtons('hospital_rules', [
-                { id: 'hospital', label: 'Hospital Information' },
-                { id: 'rules', label: 'Booking & Cancellation Rules' },
-              ])}
-              {subTab.hospital_rules === 'hospital' ? <HospitalInfoPage /> : <RulesPage />}
-            </div>
-          )}
-          {activeTab === 'ai_bot' && (
-            <div>
-              {renderTabButtons('ai_bot', [
-                { id: 'telegram', label: 'Telegram Bot Simulator' },
-                { id: 'knowledge', label: 'AI Knowledge Base (RAG)' },
-              ])}
-              {subTab.ai_bot === 'telegram' ? (
-                <TelegramPage onBooked={() => setRefreshSignal((s) => s + 1)} />
-              ) : (
-                <KnowledgeBasePage />
-              )}
-            </div>
-          )}
+            {activeTab === 'overview' && <OverviewPage onNavigate={navigate} refreshSignal={refreshSignal} />}
+            {activeTab === 'appointments' && (
+              <AppointmentsPage refreshSignal={refreshSignal} initialFlaggedOnly={apptFlaggedPreset} />
+            )}
+            {activeTab === 'doctors' && <DoctorsPage refreshSignal={refreshSignal} />}
+            {activeTab === 'schedules' && <SchedulesPage refreshSignal={refreshSignal} />}
+            {activeTab === 'patients_payments' && (
+              <div>
+                {renderTabButtons('patients_payments', [
+                  { id: 'patients', label: 'Patients Directory' },
+                  { id: 'payments', label: 'Fees & Payments' },
+                ])}
+                {subTab.patients_payments === 'patients' ? (
+                  <PatientsPage refreshSignal={refreshSignal} />
+                ) : (
+                  <PaymentsPage refreshSignal={refreshSignal} />
+                )}
+              </div>
+            )}
+            {activeTab === 'analytics' && <AnalyticsPage refreshSignal={refreshSignal} />}
+            {activeTab === 'hospital_rules' && (
+              <div>
+                {renderTabButtons('hospital_rules', [
+                  { id: 'hospital', label: 'Hospital Information' },
+                  { id: 'rules', label: 'Booking & Cancellation Rules' },
+                ])}
+                {subTab.hospital_rules === 'hospital' ? <HospitalInfoPage /> : <RulesPage />}
+              </div>
+            )}
+            {activeTab === 'ai_bot' && (
+              <div>
+                {renderTabButtons('ai_bot', [
+                  { id: 'telegram', label: 'Telegram Bot Simulator' },
+                  { id: 'knowledge', label: 'AI Knowledge Base (RAG)' },
+                ])}
+                {subTab.ai_bot === 'telegram' ? (
+                  <TelegramPage refreshSignal={refreshSignal} onBooked={() => setRefreshSignal((s) => s + 1)} />
+                ) : (
+                  <KnowledgeBasePage refreshSignal={refreshSignal} />
+                )}
+              </div>
+            )}
           </div>
         </main>
       </div>

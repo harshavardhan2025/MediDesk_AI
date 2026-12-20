@@ -21,8 +21,10 @@ class Settings(BaseSettings):
     ENCRYPTION_KEY: str = ""  # Optional base64 Fernet key; auto-derived from JWT_SECRET_KEY if empty
 
     GROQ_API_KEY: str = ""
-    GROQ_MODEL: str = "openai/gpt-oss-safeguard-20b"
+    GROQ_MODEL: str = "openai/gpt-oss-20b"
     TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_MODE: str = "auto"  # auto | polling | webhook | off
+    TELEGRAM_WEBHOOK_SECRET: str = ""
 
     UPLOAD_DIR: str = str(Path(__file__).resolve().parent.parent / "uploads")
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"

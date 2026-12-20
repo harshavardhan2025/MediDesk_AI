@@ -46,6 +46,7 @@ async def reminder_loop():
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    ws_manager.set_loop(asyncio.get_running_loop())
     init_db()
     db = SessionLocal()
     try:
@@ -53,15 +54,51 @@ async def lifespan(_app: FastAPI):
     finally:
         db.close()
 
-    tg_app = build_telegram_application()
+    tg_app = None
     reminder_task = None
-    if tg_app:
-        await tg_app.initialize()
-        await tg_app.start()
-        if tg_app.updater:
-            await tg_app.updater.start_polling()
+    mode = (settings.TELEGRAM_MODE or "auto").strip().lower()
+    if mode != "off":
+        try:
+            tg_app = build_telegram_application()
+        except Exception:
+            logger.exception("Failed to build Telegram application")
+            tg_app = None
 
-        reminder_task = asyncio.create_task(reminder_loop())
+    if tg_app:
+        start_polling = mode == "polling"
+        if mode == "auto":
+            try:
+                await tg_app.initialize()
+                info = await tg_app.bot.get_webhook_info()
+                start_polling = not bool(info.url)
+                if info.url:
+                    logger.info("Telegram webhook is active (%s); skipping polling startup.", info.url)
+            except Exception:
+                logger.exception("Failed to initialize Telegram bot or inspect webhook info")
+                tg_app = None
+        else:
+            try:
+                await tg_app.initialize()
+            except Exception:
+                logger.exception("Failed to initialize Telegram bot")
+                tg_app = None
+
+        if tg_app and start_polling:
+            try:
+                await tg_app.start()
+                if tg_app.updater:
+                    await tg_app.updater.start_polling(drop_pending_updates=False)
+                logger.info("Telegram polling started.")
+            except Exception:
+                logger.exception("Failed to start Telegram polling; API will continue running.")
+                try:
+                    await tg_app.shutdown()
+                except Exception:
+                    pass
+                tg_app = None
+
+        if settings.TELEGRAM_BOT_TOKEN:
+            reminder_task = asyncio.create_task(reminder_loop())
 
     yield
 
@@ -72,10 +109,15 @@ async def lifespan(_app: FastAPI):
         except asyncio.CancelledError:
             pass
     if tg_app:
-        if tg_app.updater:
-            await tg_app.updater.stop()
-        await tg_app.stop()
-        await tg_app.shutdown()
+        try:
+            if tg_app.updater and tg_app.updater.running:
+                await tg_app.updater.stop()
+            if tg_app.running:
+                await tg_app.stop()
+            await tg_app.shutdown()
+        except Exception:
+            logger.exception("Error while shutting down Telegram application")
+    ws_manager.set_loop(None)
 
 
 app = FastAPI(title=settings.APP_NAME, version="1.0.0", lifespan=lifespan)

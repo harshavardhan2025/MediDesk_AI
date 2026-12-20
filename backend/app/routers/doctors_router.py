@@ -27,6 +27,9 @@ from app.schemas import (
 from app.security import record_audit_log, require_roles
 from app.services.rag import sync_doctors_to_rag
 from app.services.scheduling import flag_affected_appointments, get_doctor_slots_for_date
+from app.ws import ws_manager
+
+ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
 router = APIRouter(prefix="/api/doctors", tags=["Doctors & Schedules"])
 
@@ -118,6 +121,7 @@ def create_doctor(
     record_audit_log(db, "doctor_created", "doctor", str(doc.id), staff.id, {"name": doc.name})
     db.commit()
     sync_doctors_to_rag(db, doc.hospital_id)
+    ws_manager.broadcast_sync("doctor_updated", {"id": doc.id})
     db.refresh(doc)
     dept_map = {d.id: d.name for d in db.query(Department).all()}
     return _serialize_doctor(doc, dept_map)
@@ -146,6 +150,7 @@ def update_doctor(
     record_audit_log(db, "doctor_updated", "doctor", str(doc.id), staff.id, {"updates": updates, "flagged_appointments": flagged_count})
     db.commit()
     sync_doctors_to_rag(db, doc.hospital_id)
+    ws_manager.broadcast_sync("doctor_updated", {"id": doc.id, "flagged_appointments": flagged_count})
     db.refresh(doc)
     dept_map = {d.id: d.name for d in db.query(Department).all()}
     res = _serialize_doctor(doc, dept_map)
@@ -164,13 +169,22 @@ def upload_doctor_photo(
     if not doc:
         raise HTTPException(status_code=404, detail="Doctor not found")
     settings = get_settings()
-    ext = Path(file.filename or "photo.png").suffix or ".png"
+    ext = Path(file.filename or "photo.png").suffix.lower() or ".png"
+    if ext not in ALLOWED_IMAGE_EXTS:
+        raise HTTPException(status_code=400, detail="Unsupported image format. Use PNG, JPG, JPEG, WEBP, or GIF.")
     dest = Path(settings.UPLOAD_DIR) / f"doctor_{doctor_id}{ext}"
+    for old_file in Path(settings.UPLOAD_DIR).glob(f"doctor_{doctor_id}.*"):
+        if old_file != dest and old_file.is_file():
+            try:
+                old_file.unlink()
+            except OSError:
+                pass
     with dest.open("wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
     doc.photo_url = f"/uploads/{dest.name}"
     record_audit_log(db, "doctor_photo_updated", "doctor", str(doc.id), staff.id)
     db.commit()
+    ws_manager.broadcast_sync("doctor_updated", {"id": doc.id})
     return {"photo_url": doc.photo_url}
 
 
@@ -185,6 +199,15 @@ def upsert_doctor_schedules(
     if not doc:
         raise HTTPException(status_code=404, detail="Doctor not found")
 
+    for item in schedules:
+        if not item.is_closed:
+            if item.morning_start and item.morning_end and item.morning_start >= item.morning_end:
+                raise HTTPException(status_code=400, detail=f"Day {item.day_of_week}: morning start must be before end time.")
+            if item.evening_start and item.evening_end and item.evening_start >= item.evening_end:
+                raise HTTPException(status_code=400, detail=f"Day {item.day_of_week}: evening start must be before end time.")
+            if item.break_start and item.break_end and item.break_start >= item.break_end:
+                raise HTTPException(status_code=400, detail=f"Day {item.day_of_week}: break start must be before end time.")
+
     db.query(DoctorSchedule).filter(DoctorSchedule.doctor_id == doctor_id).delete()
     for item in schedules:
         db.add(DoctorSchedule(doctor_id=doctor_id, **item.model_dump()))
@@ -192,6 +215,7 @@ def upsert_doctor_schedules(
     flagged = flag_affected_appointments(db, doctor_id, "Doctor weekly schedule updated — verify slot")
     record_audit_log(db, "doctor_schedule_updated", "doctor", str(doctor_id), staff.id, {"flagged_appointments": flagged})
     db.commit()
+    ws_manager.broadcast_sync("schedule_updated", {"doctor_id": doctor_id, "flagged_appointments": flagged})
     db.refresh(doc)
     dept_map = {d.id: d.name for d in db.query(Department).all()}
     res = _serialize_doctor(doc, dept_map)
@@ -226,11 +250,24 @@ def add_doctor_leave(
     doc = db.query(Doctor).filter(Doctor.id == doctor_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Doctor not found")
+    if payload.is_full_day:
+        dup = (
+            db.query(DoctorLeave)
+            .filter(
+                DoctorLeave.doctor_id == doctor_id,
+                DoctorLeave.leave_date == payload.leave_date,
+                DoctorLeave.is_full_day.is_(True),
+            )
+            .first()
+        )
+        if dup:
+            raise HTTPException(status_code=409, detail=f"Full-day leave is already scheduled on {payload.leave_date.isoformat()}.")
     leave = DoctorLeave(doctor_id=doctor_id, **payload.model_dump())
     db.add(leave)
     flagged = flag_affected_appointments(db, doctor_id, f"Doctor on leave: {payload.reason}", target_date=payload.leave_date)
     record_audit_log(db, "doctor_leave_added", "doctor", str(doctor_id), staff.id, {"leave_date": payload.leave_date.isoformat(), "flagged_appointments": flagged})
     db.commit()
+    ws_manager.broadcast_sync("schedule_updated", {"doctor_id": doctor_id, "flagged_appointments": flagged})
     db.refresh(leave)
     return {
         "id": leave.id,
@@ -253,6 +290,7 @@ def delete_doctor_leave(
     db.delete(leave)
     record_audit_log(db, "doctor_leave_removed", "doctor", str(doctor_id), staff.id, {"leave_id": leave_id})
     db.commit()
+    ws_manager.broadcast_sync("schedule_updated", {"doctor_id": doctor_id})
     return {"message": "Leave removed"}
 
 
@@ -313,6 +351,7 @@ def upsert_schedule_override(
 
     record_audit_log(db, "schedule_override_saved", "doctor", str(doctor_id), staff.id, {"date": payload.override_date.isoformat(), "flagged_appointments": flagged})
     db.commit()
+    ws_manager.broadcast_sync("schedule_updated", {"doctor_id": doctor_id, "flagged_appointments": flagged})
     db.refresh(ov)
     return {"id": ov.id, "override_date": ov.override_date.isoformat(), "flagged_appointments": flagged}
 
@@ -330,6 +369,7 @@ def delete_schedule_override(
     db.delete(ov)
     record_audit_log(db, "schedule_override_removed", "doctor", str(doctor_id), staff.id, {"override_id": override_id})
     db.commit()
+    ws_manager.broadcast_sync("schedule_updated", {"doctor_id": doctor_id})
     return {"message": "Schedule override removed"}
 
 

@@ -1,7 +1,10 @@
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
+
+IST = ZoneInfo("Asia/Kolkata")
 
 from app.models import (
     Appointment,
@@ -17,7 +20,7 @@ def get_dashboard_analytics(
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
 ) -> dict:
-    today = date.today()
+    today = datetime.now(IST).date()
     start_date = start_date or (today - timedelta(days=30))
     end_date = end_date or (today + timedelta(days=30))
 
@@ -110,8 +113,11 @@ def get_dashboard_analytics(
 
         if a.created_at:
             appt_dt = datetime.combine(a.appointment_date, a.slot_start)
-            created_naive = a.created_at.replace(tzinfo=None)
-            diff_h = max(0.0, (appt_dt - created_naive).total_seconds() / 3600.0)
+            created_dt = a.created_at
+            if created_dt.tzinfo is None:
+                created_dt = created_dt.replace(tzinfo=timezone.utc)
+            created_ist_naive = created_dt.astimezone(IST).replace(tzinfo=None)
+            diff_h = max(0.0, (appt_dt - created_ist_naive).total_seconds() / 3600.0)
             lead_times_hours.append(diff_h)
 
     num_days = max(1, (end_date - start_date).days + 1)
@@ -121,7 +127,11 @@ def get_dashboard_analytics(
         ds["utilization_pct"] = round(min(100.0, (ds["total"] / capacity_total) * 100.0), 1) if capacity_total else 0.0
         doctor_breakdown.append(ds)
 
-    cancel_reqs = db.query(CancellationRequest).all()
+    cancel_reqs = (
+        db.query(CancellationRequest).filter(CancellationRequest.appointment_id.in_(appt_ids)).all()
+        if appt_ids
+        else []
+    )
     reviewed_reqs = [c for c in cancel_reqs if c.status in ("Approved", "Rejected")]
     approved_reqs = sum(1 for c in reviewed_reqs if c.status == "Approved")
     rejected_reqs = sum(1 for c in reviewed_reqs if c.status == "Rejected")
@@ -131,6 +141,7 @@ def get_dashboard_analytics(
     retention_rate = round((repeat_patients / total_unique_patients) * 100.0, 1) if total_unique_patients else 0.0
     avg_lead_hours = round(sum(lead_times_hours) / len(lead_times_hours), 1) if lead_times_hours else 0.0
 
+    outstanding_balance = sum(max(0.0, a.fee_amount - paid_by_appt[a.id]) for a in active_or_done)
     return {
         "date_range": {"start_date": start_date.isoformat(), "end_date": end_date.isoformat()},
         "summary": {
@@ -146,7 +157,7 @@ def get_dashboard_analytics(
             "expected_follow_up_fees": round(expected_follow_up_fees, 2),
             "expected_total_revenue": round(expected_total_revenue, 2),
             "actual_collected_payments": round(actual_collected_payments, 2),
-            "outstanding_balance": round(max(0.0, expected_total_revenue - actual_collected_payments), 2),
+            "outstanding_balance": round(outstanding_balance, 2),
         },
         "sources": {
             "telegram": source_counts.get("telegram", 0),
@@ -189,7 +200,7 @@ def get_daily_closing_report(db: Session, target_date: date) -> dict:
 
     return {
         "date": target_date.isoformat(),
-        "is_future": target_date > date.today(),
+        "is_future": target_date > datetime.now(IST).date(),
         "total_booked": len(appts),
         "completed": sum(1 for a in appts if a.status == "Completed"),
         "cancelled": sum(1 for a in appts if a.status == "Cancelled"),

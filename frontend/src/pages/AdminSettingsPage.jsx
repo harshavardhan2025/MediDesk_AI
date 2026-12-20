@@ -91,19 +91,35 @@ export function StaffPermissionsPage() {
 export function RulesPage() {
   const [rules, setRules] = useState(null)
   const [msg, setMsg] = useState('')
+  const [error, setError] = useState('')
 
   useEffect(() => {
-    apiFetch('/api/hospital').then((h) => setRules(h.policy_config))
+    setError('')
+    apiFetch('/api/hospital')
+      .then((h) => setRules(h.policy_config))
+      .catch((err) => setError(err.message || 'Failed to load hospital rules.'))
   }, [])
 
   const save = async (e) => {
     e.preventDefault()
     setMsg('')
-    await apiFetch('/api/hospital/policies', { method: 'PUT', body: JSON.stringify(rules) })
-    setMsg('Booking & cancellation rules updated.')
+    setError('')
+    try {
+      const updated = await apiFetch('/api/hospital/policies', { method: 'PUT', body: JSON.stringify(rules) })
+      setRules(updated)
+      setMsg('Booking & cancellation rules updated.')
+    } catch (err) {
+      setError(err.message)
+    }
   }
 
-  if (!rules) return <div className="p-6 text-slate-500">Loading rules...</div>
+  if (!rules) {
+    return (
+      <div className={`p-6 rounded-xl ${error ? 'bg-rose-50 border border-rose-200 text-rose-700' : 'text-slate-500'}`}>
+        {error || 'Loading rules...'}
+      </div>
+    )
+  }
 
   return (
     <form onSubmit={save} className="max-w-2xl bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-5">
@@ -111,16 +127,17 @@ export function RulesPage() {
         <h2 className="text-lg font-semibold text-slate-900">Booking & Cancellation Rules</h2>
         <p className="text-xs text-slate-500">Configure cutoff windows, advance booking limits, and completion verification</p>
       </div>
+      {error && <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-sm rounded-lg">{error}</div>}
       {msg && <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm rounded-lg">{msg}</div>}
       <div className="space-y-4 text-sm">
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">Auto-Cancellation Cutoff (Hours before appointment)</label>
-          <input type="number" step="0.5" value={rules.auto_cancel_cutoff_hours} onChange={(e) => setRules({ ...rules, auto_cancel_cutoff_hours: Number(e.target.value) })} className="w-full px-3 py-2 border rounded-lg border-slate-300" />
+          <input type="number" min="0" step="0.5" value={rules.auto_cancel_cutoff_hours} onChange={(e) => setRules({ ...rules, auto_cancel_cutoff_hours: Number(e.target.value) })} className="w-full px-3 py-2 border rounded-lg border-slate-300" />
           <p className="text-xs text-slate-400 mt-1">Before cutoff: auto-cancelled. Within cutoff: requires human staff approval.</p>
         </div>
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">Max Advance Booking Window (Days)</label>
-          <input type="number" value={rules.max_advance_booking_days} onChange={(e) => setRules({ ...rules, max_advance_booking_days: Number(e.target.value) })} className="w-full px-3 py-2 border rounded-lg border-slate-300" />
+          <input type="number" min="1" value={rules.max_advance_booking_days} onChange={(e) => setRules({ ...rules, max_advance_booking_days: Number(e.target.value) })} className="w-full px-3 py-2 border rounded-lg border-slate-300" />
         </div>
         <label className="flex items-center gap-2.5">
           <input type="checkbox" checked={rules.allow_same_day_booking} onChange={(e) => setRules({ ...rules, allow_same_day_booking: e.target.checked })} className="w-4 h-4 accent-teal-600" />

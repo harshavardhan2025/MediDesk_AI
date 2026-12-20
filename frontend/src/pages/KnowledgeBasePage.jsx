@@ -1,28 +1,46 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { BookOpen, Pencil, Plus, Save, Search, Trash2, Upload } from 'lucide-react'
 import { apiFetch } from '../api'
 
-export default function KnowledgeBasePage() {
+export default function KnowledgeBasePage({ refreshSignal }) {
   const [docs, setDocs] = useState([])
   const [editingId, setEditingId] = useState(null)
   const [form, setForm] = useState({ title: '', category: 'Policy', content_text: '' })
   const [uploadMeta, setUploadMeta] = useState({ title: '', category: 'Policy', file: null })
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState([])
+  const [searchPerformed, setSearchPerformed] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const fileInputRef = useRef(null)
 
-  const load = () => apiFetch('/api/knowledge').then(setDocs)
-  useEffect(() => { load() }, [])
+  const load = () => {
+    setError('')
+    apiFetch('/api/knowledge')
+      .then(setDocs)
+      .catch((err) => setError(err.message || 'Failed to load knowledge base.'))
+  }
+
+  useEffect(() => { load() }, [refreshSignal])
 
   const saveDoc = async (e) => {
     e.preventDefault()
-    if (editingId) {
-      await apiFetch(`/api/knowledge/${editingId}`, { method: 'PUT', body: JSON.stringify({ ...form, status: 'approved' }) })
-      setEditingId(null)
-    } else {
-      await apiFetch('/api/knowledge', { method: 'POST', body: JSON.stringify({ ...form, status: 'approved' }) })
+    setError('')
+    setNotice('')
+    try {
+      if (editingId) {
+        await apiFetch(`/api/knowledge/${editingId}`, { method: 'PUT', body: JSON.stringify({ ...form, status: 'approved' }) })
+        setEditingId(null)
+        setNotice('Knowledge entry updated and re-indexed.')
+      } else {
+        await apiFetch('/api/knowledge', { method: 'POST', body: JSON.stringify({ ...form, status: 'approved' }) })
+        setNotice('Knowledge entry saved and indexed.')
+      }
+      setForm({ title: '', category: 'Policy', content_text: '' })
+      load()
+    } catch (err) {
+      setError(err.message)
     }
-    setForm({ title: '', category: 'Policy', content_text: '' })
-    load()
   }
 
   const startEdit = (d) => {
@@ -33,30 +51,59 @@ export default function KnowledgeBasePage() {
   const uploadFileDoc = async (e) => {
     e.preventDefault()
     if (!uploadMeta.file) return
-    const fd = new FormData()
-    fd.append('title', uploadMeta.title || uploadMeta.file.name)
-    fd.append('category', uploadMeta.category)
-    fd.append('status', 'approved')
-    fd.append('file', uploadMeta.file)
-    await apiFetch('/api/knowledge/upload', { method: 'POST', body: fd })
-    setUploadMeta({ title: '', category: 'Policy', file: null })
-    load()
+    setError('')
+    setNotice('')
+    try {
+      const fd = new FormData()
+      fd.append('title', uploadMeta.title.trim() || uploadMeta.file.name)
+      fd.append('category', uploadMeta.category)
+      fd.append('status', 'approved')
+      fd.append('file', uploadMeta.file)
+      await apiFetch('/api/knowledge/upload', { method: 'POST', body: fd })
+      setUploadMeta({ title: '', category: 'Policy', file: null })
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      setNotice('Document uploaded and indexed.')
+      load()
+    } catch (err) {
+      setError(err.message)
+    }
   }
 
   const runSearch = async (e) => {
     e.preventDefault()
     if (!searchQuery.trim()) return
-    const res = await apiFetch(`/api/knowledge/search?q=${encodeURIComponent(searchQuery)}`)
-    setSearchResults(res.results || [])
+    setError('')
+    try {
+      const res = await apiFetch(`/api/knowledge/search?q=${encodeURIComponent(searchQuery.trim())}`)
+      setSearchResults(res.results || [])
+      setSearchPerformed(true)
+    } catch (err) {
+      setError(err.message)
+    }
   }
 
-  const deleteDoc = async (id) => {
-    await apiFetch(`/api/knowledge/${id}`, { method: 'DELETE' })
-    load()
+  const deleteDoc = async (doc) => {
+    if (!window.confirm(`Delete "${doc.title}" from the knowledge base?`)) return
+    setError('')
+    setNotice('')
+    try {
+      await apiFetch(`/api/knowledge/${doc.id}`, { method: 'DELETE' })
+      if (editingId === doc.id) {
+        setEditingId(null)
+        setForm({ title: '', category: 'Policy', content_text: '' })
+      }
+      setNotice('Document deleted.')
+      load()
+    } catch (err) {
+      setError(err.message)
+    }
   }
 
   return (
     <div className="space-y-6">
+      {error && <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-sm rounded-xl">{error}</div>}
+      {notice && <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm rounded-xl">{notice}</div>}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <form onSubmit={saveDoc} className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
           <div className="flex items-center justify-between">
@@ -70,7 +117,7 @@ export default function KnowledgeBasePage() {
           <div className="grid grid-cols-2 gap-2">
             <input required placeholder="Document Title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} className="px-3 py-2 border rounded-lg text-sm border-slate-300" />
             <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="px-3 py-2 border rounded-lg text-sm border-slate-300">
-              {['Policy', 'Visiting Hours', 'Insurance', 'Facility', 'Fees', 'FAQ'].map((c) => <option key={c} value={c}>{c}</option>)}
+              {['Policy', 'Visiting Hours', 'Insurance', 'Facility', 'Fees', 'FAQ', 'Doctors'].map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
           <textarea required rows={3} placeholder="Enter policy, FAQ, visiting hours, or facility details..." value={form.content_text} onChange={(e) => setForm({ ...form, content_text: e.target.value })} className="w-full px-3 py-2 border rounded-lg text-sm border-slate-300" />
@@ -89,8 +136,8 @@ export default function KnowledgeBasePage() {
                 {['Policy', 'Visiting Hours', 'Insurance', 'Facility', 'Fees', 'FAQ'].map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>
-            <input type="file" accept=".pdf,.txt,.md" onChange={(e) => setUploadMeta({ ...uploadMeta, file: e.target.files?.[0] || null })} className="text-xs text-slate-600" />
-            <button type="submit" className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700">
+            <input ref={fileInputRef} type="file" accept=".pdf,.txt,.md" onChange={(e) => setUploadMeta({ ...uploadMeta, file: e.target.files?.[0] || null })} className="text-xs text-slate-600 block w-full" />
+            <button type="submit" disabled={!uploadMeta.file} className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 disabled:opacity-50">
               <Upload className="w-4 h-4" /> Upload & Embed
             </button>
           </form>
@@ -107,6 +154,9 @@ export default function KnowledgeBasePage() {
                 <p className="text-slate-700 mt-1">{r.content}</p>
               </div>
             ))}
+            {searchPerformed && searchResults.length === 0 && (
+              <p className="text-xs text-slate-400">No matching knowledge chunks found above threshold.</p>
+            )}
           </form>
         </div>
       </div>
@@ -119,20 +169,26 @@ export default function KnowledgeBasePage() {
         <div className="divide-y divide-slate-100">
           {docs.map((d) => (
             <div key={d.id} className="p-4 flex items-start justify-between gap-4">
-              <div>
-                <div className="flex items-center gap-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold text-sm text-slate-900">{d.title}</span>
                   <span className="px-2 py-0.5 text-xs bg-teal-50 text-teal-700 rounded-full">{d.category}</span>
                   <span className="px-2 py-0.5 text-xs bg-slate-100 text-slate-600 rounded-full">{d.chunk_count} chunks</span>
+                  {d.source_type === 'system_sync' && (
+                    <span className="px-2 py-0.5 text-xs bg-indigo-50 text-indigo-700 rounded-full">Auto-synced</span>
+                  )}
                 </div>
                 <p className="text-xs text-slate-600 mt-1 line-clamp-2">{d.content_text}</p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <button onClick={() => startEdit(d)} title="Edit & Re-Index" className="text-slate-400 hover:text-teal-600"><Pencil className="w-4 h-4" /></button>
-                <button onClick={() => deleteDoc(d.id)} title="Delete" className="text-slate-400 hover:text-rose-600"><Trash2 className="w-4 h-4" /></button>
+                <button type="button" onClick={() => startEdit(d)} title="Edit & Re-Index" className="text-slate-400 hover:text-teal-600"><Pencil className="w-4 h-4" /></button>
+                <button type="button" onClick={() => deleteDoc(d)} title="Delete" className="text-slate-400 hover:text-rose-600"><Trash2 className="w-4 h-4" /></button>
               </div>
             </div>
           ))}
+          {docs.length === 0 && (
+            <div className="p-6 text-center text-xs text-slate-400">No knowledge documents indexed yet.</div>
+          )}
         </div>
       </div>
     </div>

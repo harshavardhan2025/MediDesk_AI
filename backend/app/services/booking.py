@@ -216,14 +216,30 @@ def reschedule_appointment_tx(
     new_doctor_id: Optional[int] = None,
     reason: Optional[str] = None,
     staff_user_id: Optional[int] = None,
+    now_dt: Optional[datetime] = None,
 ) -> Appointment:
     old_appt = db.query(Appointment).filter(Appointment.id == appointment_id).first()
     if not old_appt:
         raise BookingError("Appointment not found.", 404)
-    if old_appt.status in ("Cancelled", "Completed"):
+    if old_appt.status in ("Cancelled", "Completed", "No-show", "Rescheduled"):
         raise BookingError(f"Cannot reschedule a {old_appt.status} appointment.", 400)
 
     target_doctor_id = new_doctor_id or old_appt.doctor_id
+    if (
+        target_doctor_id == old_appt.doctor_id
+        and new_date == old_appt.appointment_date
+        and new_slot_start == old_appt.slot_start
+    ):
+        raise BookingError("Please choose a different doctor, date, or time slot to reschedule.", 400)
+
+    target_doctor = db.query(Doctor).filter(Doctor.id == target_doctor_id).first()
+    if not target_doctor:
+        raise BookingError("Target doctor not found.", 404)
+
+    ok, _slot_end, err = validate_slot_for_booking(db, target_doctor, new_date, new_slot_start, now_dt=now_dt)
+    if not ok:
+        raise BookingError(err or "New slot validation failed.", 409 if "already booked" in (err or "").lower() else 400)
+
     old_status = old_appt.status
     old_appt.status = "Rescheduled"
     old_appt.needs_reschedule_attention = False
@@ -237,17 +253,22 @@ def reschedule_appointment_tx(
             reason=reason or "Rescheduled to new slot",
         )
     )
-    db.flush()
-
-    new_appt = book_appointment_tx(
-        db=db,
-        doctor_id=target_doctor_id,
-        appointment_date=new_date,
-        slot_start=new_slot_start,
-        patient_id=old_appt.patient_id,
-        visit_type=old_appt.visit_type,
-        booking_source=old_appt.booking_source,
-        notes=f"Rescheduled from {old_appt.token_number}. {reason or ''}".strip(),
-        staff_user_id=staff_user_id,
-    )
-    return new_appt
+    try:
+        db.flush()
+        new_appt = book_appointment_tx(
+            db=db,
+            doctor_id=target_doctor_id,
+            appointment_date=new_date,
+            slot_start=new_slot_start,
+            patient_id=old_appt.patient_id,
+            telegram_id=old_appt.telegram_id,
+            visit_type=old_appt.visit_type,
+            booking_source=old_appt.booking_source,
+            notes=f"Rescheduled from {old_appt.token_number}. {reason or ''}".strip(),
+            staff_user_id=staff_user_id,
+            now_dt=now_dt,
+        )
+        return new_appt
+    except Exception:
+        db.rollback()
+        raise

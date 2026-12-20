@@ -108,8 +108,8 @@ def _default_telegram_sender(chat_id: str, text: str) -> None:
     from telegram import Bot
 
     async def _send():
-        bot = Bot(token=settings.TELEGRAM_BOT_TOKEN)
-        await bot.send_message(chat_id=chat_id, text=text)
+        async with Bot(token=settings.TELEGRAM_BOT_TOKEN) as bot:
+            await bot.send_message(chat_id=chat_id, text=text)
 
     try:
         loop = asyncio.get_running_loop()

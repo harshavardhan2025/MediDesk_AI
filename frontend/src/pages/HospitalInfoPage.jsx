@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { Building2, Plus, Save, Trash2, Upload } from 'lucide-react'
-import { apiFetch } from '../api'
+import { apiFetch, resolveAssetUrl } from '../api'
 
 const DAYS = [
   { key: 'mon', label: 'Monday' },
@@ -17,10 +17,16 @@ export default function HospitalInfoPage() {
   const [newFacility, setNewFacility] = useState('')
   const [newHoliday, setNewHoliday] = useState({ date: '', name: '' })
   const [msg, setMsg] = useState('')
+  const [error, setError] = useState('')
 
   const load = async () => {
-    const data = await apiFetch('/api/hospital')
-    setHospital(data)
+    setError('')
+    try {
+      const data = await apiFetch('/api/hospital')
+      setHospital(data)
+    } catch (err) {
+      setError(err.message || 'Failed to load hospital details.')
+    }
   }
 
   useEffect(() => { load() }, [])
@@ -28,42 +34,79 @@ export default function HospitalInfoPage() {
   const save = async (e) => {
     e.preventDefault()
     setMsg('')
-    await apiFetch('/api/hospital', {
-      method: 'PUT',
-      body: JSON.stringify({
-        name: hospital.name,
-        address: hospital.address,
-        contact_phone: hospital.contact_phone,
-        contact_email: hospital.contact_email,
-        website: hospital.website,
-        facilities: hospital.facilities,
-        timings: hospital.timings,
-        emergency_contact: hospital.emergency_contact,
-        holidays: hospital.holidays,
-        policies_summary: hospital.policies_summary,
-      }),
-    })
-    setMsg('Hospital information saved successfully.')
+    setError('')
+    try {
+      const updated = await apiFetch('/api/hospital', {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: hospital.name,
+          address: hospital.address,
+          contact_phone: hospital.contact_phone,
+          contact_email: hospital.contact_email,
+          website: hospital.website,
+          facilities: hospital.facilities,
+          timings: hospital.timings,
+          emergency_contact: hospital.emergency_contact,
+          holidays: hospital.holidays,
+          policies_summary: hospital.policies_summary,
+        }),
+      })
+      setHospital(updated)
+      setMsg('Hospital information saved successfully.')
+    } catch (err) {
+      setError(err.message)
+    }
   }
 
   const uploadLogo = async (e) => {
     const file = e.target.files?.[0]
     if (!file) return
-    const fd = new FormData()
-    fd.append('file', file)
-    const res = await apiFetch('/api/hospital/logo', { method: 'POST', body: fd })
-    setHospital({ ...hospital, logo_url: res.logo_url })
-    setMsg('Logo uploaded.')
+    setMsg('')
+    setError('')
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const res = await apiFetch('/api/hospital/logo', { method: 'POST', body: fd })
+      setHospital({ ...hospital, logo_url: res.logo_url })
+      setMsg('Logo uploaded.')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      e.target.value = ''
+    }
   }
 
-  if (!hospital) return <div className="p-6 text-slate-500">Loading hospital details...</div>
+  const addHoliday = () => {
+    const name = newHoliday.name.trim()
+    if (!newHoliday.date || !name) return
+    const existing = hospital.holidays || []
+    if (existing.some((h) => h.date === newHoliday.date)) {
+      setError(`A holiday on ${newHoliday.date} already exists.`)
+      return
+    }
+    setError('')
+    setHospital({ ...hospital, holidays: [...existing, { date: newHoliday.date, name }] })
+    setNewHoliday({ date: '', name: '' })
+  }
+
+  if (!hospital) {
+    return (
+      <div className={`p-6 rounded-xl ${error ? 'bg-rose-50 border border-rose-200 text-rose-700' : 'text-slate-500'}`}>
+        {error || 'Loading hospital details...'}
+      </div>
+    )
+  }
 
   return (
     <form onSubmit={save} className="space-y-6 max-w-5xl">
-      <div className="flex items-center justify-between bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-4 bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-xl bg-teal-50 border border-teal-200 flex items-center justify-center overflow-hidden">
-            {hospital.logo_url ? <img src={hospital.logo_url} alt="Logo" className="w-full h-full object-cover" /> : <Building2 className="w-6 h-6 text-teal-600" />}
+          <div className="w-12 h-12 rounded-xl bg-teal-50 border border-teal-200 flex items-center justify-center overflow-hidden shrink-0">
+            {hospital.logo_url ? (
+              <img src={resolveAssetUrl(hospital.logo_url)} alt="Logo" className="w-full h-full object-cover" />
+            ) : (
+              <Building2 className="w-6 h-6 text-teal-600" />
+            )}
           </div>
           <div>
             <h2 className="text-lg font-semibold text-slate-900">Hospital Information Management</h2>
@@ -81,7 +124,8 @@ export default function HospitalInfoPage() {
         </div>
       </div>
 
-      {msg && <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm rounded-lg">{msg}</div>}
+      {error && <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-sm rounded-xl">{error}</div>}
+      {msg && <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm rounded-xl">{msg}</div>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
         <div>
@@ -99,6 +143,10 @@ export default function HospitalInfoPage() {
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">Contact Email</label>
           <input value={hospital.contact_email} onChange={(e) => setHospital({ ...hospital, contact_email: e.target.value })} className="w-full px-3 py-2 border rounded-lg text-sm border-slate-300" />
+        </div>
+        <div className="md:col-span-2">
+          <label className="block text-xs font-medium text-slate-600 mb-1">Website</label>
+          <input value={hospital.website || ''} onChange={(e) => setHospital({ ...hospital, website: e.target.value })} placeholder="https://..." className="w-full px-3 py-2 border rounded-lg text-sm border-slate-300" />
         </div>
         <div className="md:col-span-2">
           <label className="block text-xs font-medium text-slate-600 mb-1">Address</label>
@@ -134,11 +182,12 @@ export default function HospitalInfoPage() {
               <button
                 type="button"
                 onClick={() => {
-                  if (!newFacility.trim()) return
-                  setHospital({ ...hospital, facilities: [...(hospital.facilities || []), newFacility.trim()] })
+                  const val = newFacility.trim()
+                  if (!val) return
+                  setHospital({ ...hospital, facilities: [...(hospital.facilities || []), val] })
                   setNewFacility('')
                 }}
-                className="px-3 py-1.5 bg-teal-600 text-white rounded-lg text-sm"
+                className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -155,17 +204,13 @@ export default function HospitalInfoPage() {
 
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
             <h3 className="text-sm font-semibold text-slate-800">Hospital Holidays</h3>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <input type="date" value={newHoliday.date} onChange={(e) => setNewHoliday({ ...newHoliday, date: e.target.value })} className="px-2.5 py-1.5 border rounded-lg text-sm border-slate-300" />
               <input value={newHoliday.name} onChange={(e) => setNewHoliday({ ...newHoliday, name: e.target.value })} placeholder="Holiday name" className="flex-1 px-2.5 py-1.5 border rounded-lg text-sm border-slate-300" />
               <button
                 type="button"
-                onClick={() => {
-                  if (!newHoliday.date || !newHoliday.name) return
-                  setHospital({ ...hospital, holidays: [...(hospital.holidays || []), newHoliday] })
-                  setNewHoliday({ date: '', name: '' })
-                }}
-                className="px-3 py-1.5 bg-teal-600 text-white rounded-lg text-sm"
+                onClick={addHoliday}
+                className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm"
               >
                 <Plus className="w-4 h-4" />
               </button>

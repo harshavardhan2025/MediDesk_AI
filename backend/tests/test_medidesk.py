@@ -109,12 +109,14 @@ def test_appointment_time_validations(db_session):
     ok, _, err = validate_slot_for_booking(db_session, doc, wednesday, time(9, 0))
     assert not ok and "leave" in err.lower()
 
-    # 8. Daily capacity reached -> Reject
-    friday = _next_weekday(4)
+    # 8. Daily capacity reached -> Reject (pick a non-holiday weekday)
+    cap_day = _next_weekday(4)
+    if cap_day.month == 12 and cap_day.day == 25:
+        cap_day += timedelta(days=7)
     doc.max_patients_per_day = 1
     db_session.commit()
-    book_appointment_tx(db_session, doc.id, friday, time(10, 0), patient_name="Cap 1", patient_phone="9999900003")
-    ok, _, err = validate_slot_for_booking(db_session, doc, friday, time(10, 20))
+    book_appointment_tx(db_session, doc.id, cap_day, time(10, 0), patient_name="Cap 1", patient_phone="9999900003")
+    ok, _, err = validate_slot_for_booking(db_session, doc, cap_day, time(10, 20))
     assert not ok and "capacity" in err.lower()
 
 
@@ -389,3 +391,133 @@ def test_appointment_reminder_workflow(db_session):
     new_appt_dt_ist = datetime.combine(next_wed, time(9, 0), tzinfo=IST)
     stats_after_cancel = process_due_reminders(db_session, send_fn=ok_sender, current_ist=new_appt_dt_ist)
     assert stats_after_cancel["sent"] == 0 and len(sent_messages) == 2
+
+
+def test_reschedule_preserves_telegram_id_and_rolls_back(db_session):
+    from app.services.booking import reschedule_appointment_tx
+
+    doc = db_session.query(Doctor).filter(Doctor.name == "Dr. Ramesh Kumar").first()
+    monday = _next_weekday(0)
+    appt = book_appointment_tx(
+        db_session,
+        doctor_id=doc.id,
+        appointment_date=monday,
+        slot_start=time(9, 0),
+        patient_name="TG Rescheduler",
+        patient_phone="9999900101",
+        telegram_id="tg_resched_42",
+        booking_source="telegram",
+    )
+
+    # Attempt invalid reschedule (doctor break time 11:00) -> old appointment must stay Confirmed
+    with pytest.raises(BookingError):
+        reschedule_appointment_tx(db_session, appt.id, monday, time(11, 0), reason="Bad slot")
+    db_session.refresh(appt)
+    assert appt.status == "Confirmed"
+
+    # Attempt valid reschedule -> telegram_id must be preserved on new appointment
+    new_appt = reschedule_appointment_tx(db_session, appt.id, monday, time(9, 40), reason="Moved later")
+    db_session.refresh(appt)
+    assert appt.status == "Rescheduled"
+    assert new_appt.telegram_id == "tg_resched_42"
+    assert new_appt.status == "Confirmed"
+
+
+def test_validate_slot_enforces_hospital_policies(db_session):
+    from app.models import HospitalPolicy
+
+    doc = db_session.query(Doctor).filter(Doctor.name == "Dr. Ramesh Kumar").first()
+    policy = db_session.query(HospitalPolicy).first()
+    policy.allow_same_day_booking = False
+    policy.max_advance_booking_days = 7
+    db_session.commit()
+
+    monday = _next_weekday(0)
+    now_morning = datetime.combine(monday, time(8, 0))
+    ok_same_day, _, err_same_day = validate_slot_for_booking(db_session, doc, monday, time(9, 0), now_dt=now_morning)
+    assert not ok_same_day and "same-day" in err_same_day.lower()
+
+    far_day = monday + timedelta(days=14)
+    while far_day.weekday() == 6 or (far_day.month == 12 and far_day.day == 25):
+        far_day += timedelta(days=1)
+    ok_far, _, err_far = validate_slot_for_booking(db_session, doc, far_day, time(9, 0), now_dt=now_morning)
+    assert not ok_far and "advance" in err_far.lower()
+
+
+def test_supervisor_and_router_regressions(client, db_session):
+    # 1. "I am not well" should recommend a doctor, NOT say "other available doctors"
+    r_unwell = client.post(
+        "/api/telegram/simulate",
+        json={"telegram_id": "tg_reg_1", "first_name": "Harsha", "message": "I am not well, fever"},
+    )
+    assert r_unwell.status_code == 200
+    assert "other available doctors" not in r_unwell.json()["reply"].lower()
+    assert "recommend" in r_unwell.json()["reply"].lower()
+
+    # 2. Invalid break-time slot in single message rejected BEFORE asking patient details
+    monday_str = _next_weekday(0).isoformat()
+    r_break = client.post(
+        "/api/telegram/simulate",
+        json={"telegram_id": "tg_reg_2", "first_name": "Harsha", "message": f"Book Dr. Ramesh Kumar on {monday_str} at 11:00"},
+    )
+    assert r_break.status_code == 200
+    assert "break" in r_break.json()["reply"].lower()
+    assert r_break.json()["metadata"]["step"] == "select_slot"
+
+    # 3. Greeting during patient detail collection does NOT overwrite patient_name
+    assert client.post(
+        "/api/telegram/simulate",
+        json={"telegram_id": "tg_reg_3", "first_name": "Harsha", "message": f"Book Dr. Ramesh Kumar on {monday_str}"},
+    ).status_code == 200
+    assert client.post(
+        "/api/telegram/simulate",
+        json={"telegram_id": "tg_reg_3", "first_name": "Harsha", "message": "09:40"},
+    ).status_code == 200
+    r_hello = client.post(
+        "/api/telegram/simulate",
+        json={"telegram_id": "tg_reg_3", "first_name": "Harsha", "message": "hello"},
+    )
+    assert r_hello.json()["intent"] == "smalltalk"
+
+    # 4. Changing slot during detail collection updates slot instead of saving as Name
+    r_change = client.post(
+        "/api/telegram/simulate",
+        json={"telegram_id": "tg_reg_3", "first_name": "Harsha", "message": "change slot to 10:20"},
+    )
+    assert r_change.status_code == 200
+    assert "Name: change slot" not in r_change.json()["reply"]
+    assert "10:20" in r_change.json()["reply"]
+
+    # 5. Holiday question routes to holidays topic, NOT timings
+    r_hol = client.post(
+        "/api/telegram/simulate",
+        json={"telegram_id": "tg_reg_4", "first_name": "Harsha", "message": "Are you open on Christmas?"},
+    )
+    assert r_hol.status_code == 200
+    assert r_hol.json()["metadata"].get("topic") == "holidays"
+
+    # 6. Numeric choice selects doctor from list
+    r_list = client.post(
+        "/api/telegram/simulate",
+        json={"telegram_id": "tg_reg_5", "first_name": "Harsha", "message": "Book an appointment"},
+    )
+    assert r_list.json()["metadata"]["step"] == "select_doctor"
+    r_pick = client.post(
+        "/api/telegram/simulate",
+        json={"telegram_id": "tg_reg_5", "first_name": "Harsha", "message": "2"},
+    )
+    assert r_pick.json()["metadata"]["step"] == "select_date"
+
+    # 7. Duplicate full-day leave rejected with 409 & bad image upload rejected with 400
+    doc = db_session.query(Doctor).filter(Doctor.name == "Dr. Arvind Mehta").first()
+    tuesday = _next_weekday(1).isoformat()
+    lv1 = client.post(f"/api/doctors/{doc.id}/leaves", json={"leave_date": tuesday, "reason": "Leave 1", "is_full_day": True})
+    assert lv1.status_code == 200
+    lv2 = client.post(f"/api/doctors/{doc.id}/leaves", json={"leave_date": tuesday, "reason": "Leave 2", "is_full_day": True})
+    assert lv2.status_code == 409
+
+    bad_img = client.post(
+        f"/api/doctors/{doc.id}/photo",
+        files={"file": ("evil.html", b"<script>alert(1)</script>", "text/html")},
+    )
+    assert bad_img.status_code == 400

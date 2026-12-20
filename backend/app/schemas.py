@@ -180,7 +180,7 @@ class DirectCancelRequest(BaseModel):
 
 class PaymentCreate(BaseModel):
     appointment_id: int
-    amount: float
+    amount: float = Field(gt=0)
     payment_method: str = "Cash"
     status: str = "Paid"
     transaction_ref: Optional[str] = None

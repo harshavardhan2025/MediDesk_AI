@@ -1,4 +1,5 @@
 import re
+import threading
 from datetime import date, datetime, time, timedelta
 from typing import Any, Optional, TypedDict
 from zoneinfo import ZoneInfo
@@ -6,18 +7,22 @@ from zoneinfo import ZoneInfo
 from langgraph.graph import END, StateGraph
 from sqlalchemy.orm import Session
 
+from app.agents.response_formatter import format_booking_confirmation
 from app.config import get_settings
 from app.models import (
     Appointment,
     Department,
     Doctor,
     Hospital,
-    TelegramUser,
 )
 from app.services.booking import BookingError, book_appointment_tx
 from app.services.cancellation import request_cancellation
 from app.services.rag import search_knowledge_base
-from app.services.scheduling import ACTIVE_APPOINTMENT_STATUSES, get_doctor_slots_for_date
+from app.services.scheduling import (
+    ACTIVE_APPOINTMENT_STATUSES,
+    get_doctor_slots_for_date,
+    validate_slot_for_booking,
+)
 
 
 def _today() -> date:
@@ -26,7 +31,9 @@ def _today() -> date:
 
 RAG_RE = re.compile(
     r"\b(timings?|visiting|hours?|insurance|polic(y|ies)|facilit(y|ies)|emergency|"
-    r"address|holiday|faq|parking|pharmacy|lab)\b"
+    r"address|holidays?|christmas|new year|diwali|republic day|independence day|"
+    r"opening|closed|closing|hospital open|are you open|refund|privacy|patient rights|"
+    r"faq|parking|pharmacy|lab)\b"
 )
 EMERGENCY_RE = re.compile(
     r"\b(chest pain|can'?t breathe|difficulty breathing|breathing problem|"
@@ -48,6 +55,17 @@ class AgentState(TypedDict, total=False):
 # Runtime in-memory only (not persisted to database)
 _USER_SESSIONS: dict[str, dict[str, Any]] = {}
 _RUNTIME_CHAT_HISTORY: list[dict[str, Any]] = []
+_USER_LOCKS_GUARD = threading.Lock()
+_USER_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _get_user_lock(telegram_id: str) -> threading.Lock:
+    with _USER_LOCKS_GUARD:
+        lock = _USER_LOCKS.get(telegram_id)
+        if lock is None:
+            lock = threading.Lock()
+            _USER_LOCKS[telegram_id] = lock
+        return lock
 
 
 def get_runtime_chat_history(telegram_id: Optional[str] = None, limit: int = 100) -> list[dict[str, Any]]:
@@ -76,17 +94,19 @@ def _append_runtime_chat(
             "message": message,
             "intent": intent,
             "metadata": metadata or {},
-            "created_at": datetime.now().isoformat(),
+            "created_at": datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(),
         }
     )
     if len(_RUNTIME_CHAT_HISTORY) > 500:
         del _RUNTIME_CHAT_HISTORY[: len(_RUNTIME_CHAT_HISTORY) - 500]
 
 
-def _parse_date(text: str) -> Optional[date]:
+def _parse_date(text: str, use_llm: bool = True) -> Optional[date]:
     low = text.lower().strip()
-    today = date.today()
-    if "today" in low or "tdy" in low:
+    today = _today()
+    if "day after tomorrow" in low or "day after tommorow" in low:
+        return today + timedelta(days=2)
+    if "today" in low or re.search(r"\btdy\b", low):
         return today
     if any(w in low for w in ["tomorrow", "tommorow", "tomorow", "tommorrow", "tmrw", "tmr"]):
         return today + timedelta(days=1)
@@ -110,31 +130,30 @@ def _parse_date(text: str) -> Optional[date]:
     # Weekday name (e.g. "monday", "next friday")
     weekdays = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
     for idx, wd in enumerate(weekdays):
-        if wd in low:
+        if re.search(rf"\b{wd}\b", low):
             delta = (idx - today.weekday()) % 7
             if delta == 0:
                 delta = 7
             return today + timedelta(days=delta)
 
-    # LLM fallback for natural dates like "13 dec" or "day after tomorrow"
-    settings = get_settings()
-    if settings.GROQ_API_KEY and len(text.strip()) <= 40:
-        try:
-            from langchain_groq import ChatGroq
-            from langchain_core.messages import HumanMessage, SystemMessage
+    # LLM fallback for natural dates like "13 dec"
+    if use_llm and len(text.strip()) <= 40:
+        llm = _get_groq_llm(temperature=0.0, max_tokens=40)
+        if llm:
+            try:
+                from langchain_core.messages import HumanMessage, SystemMessage
 
-            llm = ChatGroq(api_key=settings.GROQ_API_KEY, model=settings.GROQ_MODEL, temperature=0)
-            res = llm.invoke(
-                [
-                    SystemMessage(content=f"Today is {today.isoformat()}. Extract the intended date from the text and reply ONLY in YYYY-MM-DD format, or NONE if no date is mentioned."),
-                    HumanMessage(content=text),
-                ]
-            )
-            m = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", str(res.content))
-            if m:
-                return date.fromisoformat(m.group(1))
-        except Exception:
-            pass
+                res = llm.invoke(
+                    [
+                        SystemMessage(content=f"Today is {today.isoformat()}. Extract the intended date from the text and reply ONLY in YYYY-MM-DD format, or NONE if no date is mentioned."),
+                        HumanMessage(content=text),
+                    ]
+                )
+                m = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", str(res.content))
+                if m:
+                    return date.fromisoformat(m.group(1))
+            except Exception:
+                pass
     return None
 
 
@@ -180,7 +199,8 @@ def _parse_patient_details(text: str, existing: dict[str, Any]) -> dict[str, Any
 
     # 2. Order-independent comma/token parsing
     if details.get("patient_age") is None:
-        any_num = re.search(r"\b(\d{1,3})\b", text)
+        stripped_for_age = re.sub(r"\b(?:name|city)\s*[:=-]\s*[^,\n]+", "", text, flags=re.IGNORECASE)
+        any_num = re.search(r"\b(\d{1,3})\b", stripped_for_age)
         if any_num and 1 <= int(any_num.group(1)) <= 120:
             details["patient_age"] = int(any_num.group(1))
 
@@ -209,21 +229,26 @@ def _parse_patient_details(text: str, existing: dict[str, Any]) -> dict[str, Any
     if not details.get("patient_city") and leftover_parts:
         details["patient_city"] = leftover_parts.pop(0)
 
-    # 3. Groq LLM JSON extraction fallback if anything is still missing
+    # 3. Groq LLM JSON extraction fallback only when nothing new was captured deterministically
+    newly_captured = any(
+        details.get(k) != existing.get(k)
+        for k in ("patient_name", "patient_age", "patient_gender", "patient_city")
+    )
     if (
-        not details.get("patient_name")
-        or details.get("patient_age") is None
-        or not details.get("patient_gender")
-        or not details.get("patient_city")
+        not newly_captured
+        and (
+            not details.get("patient_name")
+            or details.get("patient_age") is None
+            or not details.get("patient_gender")
+            or not details.get("patient_city")
+        )
     ):
-        settings = get_settings()
-        if settings.GROQ_API_KEY:
+        llm = _get_groq_llm(temperature=0.0, max_tokens=120)
+        if llm:
             try:
                 import json
-                from langchain_groq import ChatGroq
                 from langchain_core.messages import HumanMessage, SystemMessage
 
-                llm = ChatGroq(api_key=settings.GROQ_API_KEY, model=settings.GROQ_MODEL, temperature=0)
                 res = llm.invoke(
                     [
                         SystemMessage(
@@ -242,7 +267,9 @@ def _parse_patient_details(text: str, existing: dict[str, Any]) -> dict[str, Any
                     if not details.get("patient_name") and parsed.get("name"):
                         details["patient_name"] = str(parsed["name"]).strip()
                     if details.get("patient_age") is None and parsed.get("age") is not None:
-                        details["patient_age"] = int(parsed["age"])
+                        age_val = int(parsed["age"])
+                        if 1 <= age_val <= 120:
+                            details["patient_age"] = age_val
                     if not details.get("patient_gender") and parsed.get("gender"):
                         details["patient_gender"] = str(parsed["gender"]).capitalize()
                     if not details.get("patient_city") and parsed.get("city"):
@@ -286,14 +313,12 @@ def _recommend_doctors_for_symptoms(msg: str, doctors: list[Doctor], depts: list
             if matched:
                 return matched
 
-    settings = get_settings()
-    if settings.GROQ_API_KEY:
+    llm = _get_groq_llm(temperature=0.0, max_tokens=20)
+    if llm:
         try:
-            from langchain_groq import ChatGroq
             from langchain_core.messages import HumanMessage, SystemMessage
 
             doc_options = "\n".join(f"ID {d.id}: {d.name} ({d.specialization})" for d in doctors)
-            llm = ChatGroq(api_key=settings.GROQ_API_KEY, model=settings.GROQ_MODEL, temperature=0)
             res = llm.invoke(
                 [
                     SystemMessage(content="Pick the single best doctor ID from the list for the patient's symptoms. Reply with ONLY the integer ID."),
@@ -354,7 +379,9 @@ def _extract_chat_entities(message: str, session: dict[str, Any], doctors: list[
     if session.get("flow") == "booking":
         if session.get("awaiting_patient_details"):
             return {"intent": "book"}
-        if _parse_date(message) is not None or _parse_time(message) is not None:
+        if _parse_date(message, use_llm=False) is not None or _parse_time(message) is not None:
+            return {"intent": "book"}
+        if re.fullmatch(r"\d{1,2}", low) and session.get("listed_doctor_ids"):
             return {"intent": "book"}
 
     # Fast-path 3: Clear single-intent keyword messages -> 0ms (no LLM call)
@@ -362,7 +389,7 @@ def _extract_chat_entities(message: str, session: dict[str, Any], doctors: list[
         return {"intent": "cancel"}
     if any(w in low for w in ["my appointment", "my booking", "status", "token md-"]):
         return {"intent": "status"}
-    if any(w in low for w in ["visiting hour", "insurance", "emergency", "address", "facility", "facilities", "policy"]):
+    if RAG_RE.search(low):
         return {"intent": "rag"}
     if any(w in low.split() for w in SYMPTOM_WORDS):
         return {"intent": "book"}
@@ -376,7 +403,7 @@ def _extract_chat_entities(message: str, session: dict[str, Any], doctors: list[
 
         doc_names = ", ".join(d.name for d in doctors)
         dept_names = ", ".join(d.name for d in depts)
-        today_str = date.today().isoformat()
+        today_str = _today().isoformat()
         flow_ctx = session.get("flow", "none")
         awaiting = bool(session.get("awaiting_patient_details"))
 
@@ -418,6 +445,8 @@ def _classify_intent(message: str, session: dict[str, Any], extracted: Optional[
         session.pop("flow", None)
 
     if session.get("flow") == "booking":
+        if low in GREETING_WORDS and session.get("awaiting_patient_details") and not session.get("awaiting_confirmation"):
+            return "smalltalk"
         if low in FAREWELL_WORDS or low in {"no", "no thanks", "nope", "nevermind", "cancel_booking_flow"}:
             session.clear()
             return "smalltalk"
@@ -429,7 +458,7 @@ def _classify_intent(message: str, session: dict[str, Any], extracted: Optional[
             return "cancel"
         if any(w in low for w in ["my appointment", "my booking", "status", "token md-"]):
             return "status"
-        if any(w in low for w in ["policy", "visiting", "hour", "insurance", "facility", "facilities", "emergency", "address", "holiday", "faq", "parking", "pharmacy", "lab", "timing"]):
+        if RAG_RE.search(low):
             return "rag"
         return "book"
 
@@ -454,7 +483,7 @@ def _classify_intent(message: str, session: dict[str, Any], extracted: Optional[
         if low in FAREWELL_WORDS:
             session.clear()
         return "smalltalk"
-    if any(w in low for w in ["policy", "visiting", "hour", "insurance", "facility", "facilities", "emergency", "address", "holiday", "faq", "parking", "pharmacy", "lab", "timing"]):
+    if RAG_RE.search(low):
         return "rag"
     if any(w in low.split() for w in SYMPTOM_WORDS):
         return "book"
@@ -484,7 +513,7 @@ def _chunk_buttons(items: list[dict[str, str]], per_row: int = 2) -> list[list[d
 
 
 def _date_buttons() -> list[list[dict[str, str]]]:
-    today = date.today()
+    today = _today()
     btns = [
         {"text": f"📅 Today ({today.strftime('%d %b')})", "callback_data": today.isoformat()},
         {"text": f"📅 Tomorrow ({(today + timedelta(days=1)).strftime('%d %b')})", "callback_data": (today + timedelta(days=1)).isoformat()},
@@ -549,11 +578,35 @@ def run_agent_turn(
     on_booking_created: Optional[Any] = None,
 ) -> dict[str, Any]:
     """Execute one LangGraph supervisor turn using runtime memory only (no chat stored in DB)."""
+    user_lock = _get_user_lock(str(telegram_id))
+    with user_lock:
+        return _run_agent_turn_locked(
+            db=db,
+            telegram_id=str(telegram_id),
+            message=message,
+            username=username,
+            first_name=first_name,
+            on_booking_created=on_booking_created,
+        )
+
+
+def _run_agent_turn_locked(
+    db: Session,
+    telegram_id: str,
+    message: str,
+    username: str = "",
+    first_name: str = "Patient",
+    on_booking_created: Optional[Any] = None,
+) -> dict[str, Any]:
     session = _USER_SESSIONS.setdefault(telegram_id, {})
     message = message.strip()
     if message.startswith("/"):
         message = message.split()[0].split("@")[0].lower()
-    message = {"/book": "Book an appointment", "/myappointments": "My appointments"}.get(message, message)
+    message = {
+        "/book": "Book an appointment",
+        "/myappointments": "My appointments",
+        "/cancel": "Cancel appointment",
+    }.get(message, message)
 
     _append_runtime_chat(telegram_id, "user", message, display_name=first_name or username or "Patient")
 
@@ -570,7 +623,7 @@ def run_agent_turn(
             {},
         )
 
-    if message == "Book an appointment":
+    if message.lower() in {"book an appointment", "book appointment"}:
         session.clear()
 
     if message == "confirm_booking" and not session.get("awaiting_confirmation"):
@@ -581,20 +634,21 @@ def run_agent_turn(
         )
 
     def supervisor_node(state: AgentState) -> AgentState:
+        low_msg = state["message"].lower()
+        if any(w in low_msg for w in ["show", "list", "lsit", "available"]) and re.search(r"\b(?:doc|docs|doctor|doctors)\b", low_msg):
+            session.clear()
+            return {**state, "intent": "book", "extracted": {}}
+        if RAG_RE.search(low_msg):
+            return {**state, "intent": "rag", "extracted": {}}
+        if low_msg.strip() in {"status_present", "status_past", "present", "upcoming", "past", "history"} or (
+            "cancel" not in low_msg and any(w in low_msg for w in ["show appointment", "show my appointment", "my appointment", "my appointments"])
+        ):
+            return {**state, "intent": "status", "extracted": {}}
+
         doctors = db.query(Doctor).filter(Doctor.is_active.is_(True)).all()
         depts = db.query(Department).filter(Department.is_active.is_(True)).all()
         extracted = _extract_chat_entities(state["message"], session, doctors, depts)
-        low_msg = state["message"].lower()
-        if any(w in low_msg for w in ["show", "list", "lsit", "available"]) and any(w in low_msg for w in ["doc", "doctor", "doctors", "docs"]):
-            session.pop("doctor_id", None)
-            session.pop("department_id", None)
-            intent = "book"
-        elif RAG_RE.search(low_msg):
-            intent = "rag"
-        elif low_msg.strip() in {"status_present", "status_past", "present", "upcoming", "past", "history"} or ("cancel" not in low_msg and any(w in low_msg for w in ["show appointment", "show my appointment", "my appointment", "my appointments"])):
-            intent = "status"
-        else:
-            intent = _classify_intent(state["message"], session, extracted=extracted)
+        intent = _classify_intent(state["message"], session, extracted=extracted)
         return {**state, "intent": intent, "extracted": extracted}
 
     def route_from_supervisor(state: AgentState) -> str:
@@ -644,8 +698,6 @@ def run_agent_turn(
             )
         reply = _maybe_polish_with_groq(instruction, fallback, msg, recent_history=get_runtime_chat_history(telegram_id, limit=6))
         return {**state, "response": reply, "metadata": {"type": "smalltalk", "buttons": _main_menu_buttons()}}
-        reply = f"Hello {first_name}! Welcome to {hosp_name}.\n\nHow can I assist you today?"
-        return {**state, "response": reply, "metadata": {"type": "smalltalk", "buttons": _main_menu_buttons()}}
 
     def booking_agent_node(state: AgentState) -> AgentState:
         msg = state["message"].strip()
@@ -653,14 +705,21 @@ def run_agent_turn(
         ext = state.get("extracted") or {}
         session["flow"] = "booking"
 
+        if "follow" in low:
+            session["visit_type"] = "follow_up"
+
         # If we are already collecting patient details after slot selection,
         # parse against prior session state first so a single-word Name isn't reused as City
         # Allow changing slot, date, doctor, or patient fields before Confirm Booking
         if session.get("awaiting_patient_details"):
-            if ("change" in low or "another" in low or "different" in low) and ("slot" in low or "time" in low or _parse_time(msg) is not None):
+            if ("change" in low or "another" in low or "different" in low or "move" in low) and (
+                "slot" in low or "time" in low or _parse_time(msg) is not None
+            ):
+                session.pop("awaiting_confirmation", None)
                 new_t = _parse_time(msg)
                 if new_t:
                     session["slot_start"] = new_t
+                    session.pop("awaiting_patient_details", None)
                 else:
                     session.pop("slot_start", None)
                     session.pop("awaiting_patient_details", None)
@@ -668,18 +727,30 @@ def run_agent_turn(
                 session.pop("date", None)
                 session.pop("slot_start", None)
                 session.pop("awaiting_patient_details", None)
+                session.pop("awaiting_confirmation", None)
             elif ("change" in low or "other" in low or "another" in low or "different" in low) and ("doc" in low or "doctor" in low):
                 session.pop("doctor_id", None)
                 session.pop("date", None)
                 session.pop("slot_start", None)
                 session.pop("awaiting_patient_details", None)
+                session.pop("awaiting_confirmation", None)
             elif any(p in low for p in ["change name", "edit name"]):
                 session.pop("patient_name", None)
+                session.pop("awaiting_confirmation", None)
                 return {**state, "response": "Sure! Please enter the updated Patient Name.", "metadata": {"step": "collect_patient_details"}}
             elif any(p in low for p in ["change age", "edit age"]):
                 session.pop("patient_age", None)
+                session.pop("awaiting_confirmation", None)
                 return {**state, "response": "Sure! Please enter the updated Age.", "metadata": {"step": "collect_patient_details"}}
-            else:
+            elif any(p in low for p in ["change gender", "edit gender"]):
+                session.pop("patient_gender", None)
+                session.pop("awaiting_confirmation", None)
+                return {**state, "response": "Sure! Please enter the updated Gender (Male/Female/Other).", "metadata": {"step": "collect_patient_details"}}
+            elif any(p in low for p in ["change city", "edit city"]):
+                session.pop("patient_city", None)
+                session.pop("awaiting_confirmation", None)
+                return {**state, "response": "Sure! Please enter the updated City.", "metadata": {"step": "collect_patient_details"}}
+            elif not (session.get("awaiting_confirmation") and low in {"confirm_booking", "confirm", "yes", "ok", "okay"}):
                 parsed = _parse_patient_details(msg, session)
                 session.update(parsed)
 
@@ -708,36 +779,69 @@ def run_agent_turn(
                     session["department_id"] = dep.id
                     session.pop("doctor_id", None)
 
-            wants_other = any(p in low for p in ["other doctor", "another doctor", "another docotr", "different doctor", "change doctor", "not "])
+            # Accept numeric choice from a previously listed doctor list (e.g., "1" or "2")
+            listed_ids = session.get("listed_doctor_ids") or []
+            if re.fullmatch(r"\d{1,2}", low) and listed_ids:
+                pick_idx = int(low) - 1
+                if 0 <= pick_idx < len(listed_ids):
+                    picked_id = listed_ids[pick_idx]
+                    picked_doc = next((d for d in doctors if d.id == picked_id), None)
+                    if picked_doc:
+                        session["doctor_id"] = picked_doc.id
+                        session["department_id"] = picked_doc.department_id
+                        session.pop("listed_doctor_ids", None)
+                        session.pop("slot_start", None)
+                        session.pop("awaiting_patient_details", None)
+                        session.pop("awaiting_confirmation", None)
+
+            doc_first_tokens = {
+                tok
+                for d in doctors
+                for tok in re.findall(r"[a-z]{3,}", d.name.lower().replace("dr.", ""))
+                if tok not in {"and", "the", "for"}
+            }
+            wants_other = any(
+                p in low
+                for p in ["other doctor", "another doctor", "another docotr", "different doctor", "change doctor", "not this doctor", "not that doctor"]
+            ) or any(re.search(rf"\bnot\s+(?:dr\.?\s*)?{tok}\b", low) for tok in doc_first_tokens)
             if wants_other:
                 excluded_id = session.pop("doctor_id", None)
                 session.pop("slot_start", None)
                 session.pop("awaiting_patient_details", None)
+                session.pop("awaiting_confirmation", None)
                 remaining = [
                     d for d in doctors
                     if d.id != excluded_id and not any(t in low for t in re.findall(r"[a-z]{3,}", d.name.lower().replace("dr.", "")))
                 ] or doctors
+                session["listed_doctor_ids"] = [d.id for d in remaining]
                 doc_lines = "\n".join(
                     f"{idx}. {d.name} ({d.specialization}) — ₹{int(d.consultation_fee)}"
                     for idx, d in enumerate(remaining, start=1)
                 )
+                doc_btns = _chunk_buttons(
+                    [{"text": f"{d.name} (₹{int(d.consultation_fee)})", "callback_data": d.name} for d in remaining],
+                    1,
+                )
                 return {
                     **state,
-                    "response": f"Sure! Here are the other available doctors:\n\n{doc_lines}\n\nReply with the doctor's name and preferred date.",
-                    "metadata": {"step": "select_doctor"},
+                    "response": f"Sure! Here are the other available doctors:\n\n{doc_lines}\n\nTap a doctor below or reply with the doctor's name and preferred date.",
+                    "metadata": {"step": "select_doctor", "buttons": doc_btns},
                 }
 
             doc_search = f"{low} {(ext.get('doctor_name') or '').lower()}"
-            msg_tokens = set(re.findall(r"[a-z]{3,}", doc_search))
+            ignored_tokens = {"and", "for", "the", "not", "with", "have", "you", "doc", "doctor", "doctors", "book", "slot", "date", "time", "want", "need", "can", "please"}
+            msg_tokens = {t for t in re.findall(r"[a-z]{3,}", doc_search) if t not in ignored_tokens}
             for doc in doctors:
                 doc_clean = doc.name.lower().replace("dr.", "").strip()
-                doc_tokens = {t for t in re.findall(r"[a-z]{3,}", doc_clean)}
+                doc_tokens = {t for t in re.findall(r"[a-z]{3,}", doc_clean) if t not in ignored_tokens}
                 if doc.name.lower() in doc_search or doc_clean in doc_search or bool(doc_tokens & msg_tokens):
                     if session.get("doctor_id") != doc.id:
                         session.pop("slot_start", None)
                         session.pop("awaiting_patient_details", None)
+                        session.pop("awaiting_confirmation", None)
                     session["doctor_id"] = doc.id
                     session["department_id"] = doc.department_id
+                    session.pop("listed_doctor_ids", None)
                     break
 
             parsed_date = None
@@ -786,17 +890,22 @@ def run_agent_turn(
                     }
             if len(rec_docs) > 1:
                 session["department_id"] = rec_docs[0].department_id
+                session["listed_doctor_ids"] = [d.id for d in rec_docs]
                 doc_lines = "\n".join(
                     f"{idx}. {d.name} ({d.specialization}, {d.experience_years} yrs) — ₹{int(d.consultation_fee)}"
                     for idx, d in enumerate(rec_docs, start=1)
+                )
+                doc_btns = _chunk_buttons(
+                    [{"text": f"{d.name} (₹{int(d.consultation_fee)})", "callback_data": d.name} for d in rec_docs],
+                    1,
                 )
                 return {
                     **state,
                     "response": (
                         f"I'm sorry you're not feeling well. Here are our available specialists who can help:\n\n{doc_lines}\n\n"
-                        "Please reply with the doctor's name and your preferred date."
+                        "Tap a doctor below or reply with the doctor's name (or number) and your preferred date."
                     ),
-                    "metadata": {"step": "select_doctor", "recommended_by_symptoms": True},
+                    "metadata": {"step": "select_doctor", "recommended_by_symptoms": True, "buttons": doc_btns},
                 }
 
             filtered_docs = (
@@ -808,29 +917,39 @@ def run_agent_turn(
                 return {**state, "response": "No active doctors found in that department. Please choose another department."}
 
             if "department_id" not in session and len(depts) > 1 and not any(d.name.lower() in low for d in doctors):
+                session["listed_doctor_ids"] = [d.id for d in filtered_docs]
                 dept_list = ", ".join(d.name for d in depts)
                 doc_lines = "\n".join(
-                    f"• {d.name} ({d.specialization}) — ₹{int(d.consultation_fee)}"
-                    for d in filtered_docs[:6]
+                    f"{idx}. {d.name} ({d.specialization}) — ₹{int(d.consultation_fee)}"
+                    for idx, d in enumerate(filtered_docs, start=1)
+                )
+                doc_btns = _chunk_buttons(
+                    [{"text": f"{d.name} (₹{int(d.consultation_fee)})", "callback_data": d.name} for d in filtered_docs],
+                    1,
                 )
                 reply = (
                     f"Which department or doctor would you like to book?\n"
                     f"Departments: {dept_list}\n\nAvailable Doctors:\n{doc_lines}\n\n"
-                    "Type the doctor's name and preferred date (e.g., 'Dr. Ramesh Kumar tomorrow')."
+                    "Tap a doctor below or type the doctor's name and preferred date (e.g., 'Dr. Ramesh Kumar tomorrow')."
                 )
-                return {**state, "response": reply, "metadata": {"step": "select_doctor"}}
+                return {**state, "response": reply, "metadata": {"step": "select_doctor", "buttons": doc_btns}}
 
             if len(filtered_docs) == 1:
                 session["doctor_id"] = filtered_docs[0].id
             else:
+                session["listed_doctor_ids"] = [d.id for d in filtered_docs]
                 doc_lines = "\n".join(
-                    f"• {d.name} ({d.specialization}, {d.experience_years} yrs) — Fee: ₹{int(d.consultation_fee)}"
-                    for d in filtered_docs
+                    f"{idx}. {d.name} ({d.specialization}, {d.experience_years} yrs) — Fee: ₹{int(d.consultation_fee)}"
+                    for idx, d in enumerate(filtered_docs, start=1)
+                )
+                doc_btns = _chunk_buttons(
+                    [{"text": f"{d.name} (₹{int(d.consultation_fee)})", "callback_data": d.name} for d in filtered_docs],
+                    1,
                 )
                 return {
                     **state,
-                    "response": f"Available doctors:\n{doc_lines}\n\nPlease type the doctor's name and your preferred date.",
-                    "metadata": {"step": "select_doctor"},
+                    "response": f"Available doctors:\n{doc_lines}\n\nTap a doctor below or type the doctor's name and your preferred date.",
+                    "metadata": {"step": "select_doctor", "buttons": doc_btns},
                 }
 
         doctor = db.query(Doctor).filter(Doctor.id == session["doctor_id"], Doctor.is_active.is_(True)).first()
@@ -861,8 +980,8 @@ def run_agent_turn(
                 session.pop("date", None)
                 return {
                     **state,
-                    "response": f"{doctor.name} has no available slots on {target_date.isoformat()} ({reason}). Please type another date.",
-                    "metadata": {"step": "select_date"},
+                    "response": f"{doctor.name} has no available slots on {target_date.isoformat()} ({reason}). Please choose another date.",
+                    "metadata": {"step": "select_date", "buttons": _date_buttons()},
                 }
 
             return {
@@ -875,6 +994,25 @@ def run_agent_turn(
             }
 
         slot_time: time = session["slot_start"]
+        # Validate requested slot immediately before collecting patient details
+        if not session.get("awaiting_patient_details") and not session.get("awaiting_confirmation"):
+            slot_ok, _slot_end, slot_err = validate_slot_for_booking(db, doctor, target_date, slot_time)
+            if not slot_ok:
+                session.pop("slot_start", None)
+                avail_info = get_doctor_slots_for_date(db, doctor, target_date)
+                open_slots = [s["slot_start"] for s in avail_info.get("slots", []) if s["available"]]
+                if not open_slots:
+                    session.pop("date", None)
+                    return {
+                        **state,
+                        "response": f"{slot_err} {doctor.name} has no remaining open slots on {target_date.isoformat()}. Please choose another date.",
+                        "metadata": {"step": "select_date", "buttons": _date_buttons()},
+                    }
+                return {
+                    **state,
+                    "response": f"{slot_err}\nAvailable slots on {target_date.isoformat()} ({doctor.name}):",
+                    "metadata": {"step": "select_slot", "slots": open_slots, "buttons": _slot_buttons(open_slots)},
+                }
 
         # 4. Collect Name, Age, Gender, City before confirming slot
         missing = []
@@ -920,6 +1058,8 @@ def run_agent_turn(
             }
 
         # 5. Ask for final confirmation before saving to DB (with inline buttons)
+        visit_type = session.get("visit_type", "consultation")
+        applicable_fee = doctor.follow_up_fee if visit_type == "follow_up" else doctor.consultation_fee
         is_confirmed = low in {"confirm_booking", "confirm", "yes", "ok", "okay"}
         if not session.get("awaiting_confirmation") or not is_confirmed:
             session["awaiting_confirmation"] = True
@@ -930,8 +1070,9 @@ def run_agent_turn(
                     f"• Doctor: {doctor.name} ({doctor.specialization})\n"
                     f"• Date: {target_date.isoformat()}\n"
                     f"• Time: {slot_time.strftime('%H:%M')}\n"
+                    f"• Visit Type: {'Follow-up' if visit_type == 'follow_up' else 'Consultation'}\n"
                     f"• Patient: {session['patient_name']} ({session['patient_age']} yrs, {session['patient_gender']}, {session['patient_city']})\n"
-                    f"• Consultation Fee: ₹{int(doctor.consultation_fee)}"
+                    f"• Fee: ₹{int(applicable_fee)}"
                 ),
                 "metadata": {
                     "step": "confirm_booking",
@@ -943,6 +1084,7 @@ def run_agent_turn(
             }
 
         # 6. Book atomically and store ONLY the appointment + patient + telegram_id
+        session.pop("awaiting_confirmation", None)
         try:
             appt = book_appointment_tx(
                 db=db,
@@ -955,7 +1097,7 @@ def run_agent_turn(
                 patient_city=session["patient_city"],
                 telegram_id=telegram_id,
                 telegram_username=username,
-                visit_type="follow_up" if "follow" in low else "consultation",
+                visit_type=visit_type,
                 booking_source="telegram",
             )
             p_name = session["patient_name"]
@@ -965,27 +1107,38 @@ def run_agent_turn(
             session.clear()
             if on_booking_created:
                 on_booking_created(appt)
-            reply = (
-                f"Appointment Confirmed!\n"
-                f"Token: {appt.token_number}\n"
-                f"Patient: {p_name} ({p_age} yrs, {p_gender}, {p_city})\n"
-                f"Telegram ID: {telegram_id}\n"
-                f"Doctor: {doctor.name}\n"
-                f"Date: {appt.appointment_date.isoformat()}\n"
-                f"Time: {appt.slot_start.strftime('%H:%M')} - {appt.slot_end.strftime('%H:%M')}\n"
-                f"Consultation Fee: ₹{int(appt.fee_amount)}"
+            reply = format_booking_confirmation(
+                token=appt.token_number,
+                patient_name=p_name,
+                patient_age=p_age,
+                patient_gender=p_gender,
+                patient_city=p_city,
+                telegram_id=telegram_id,
+                doctor_name=doctor.name,
+                appt_date=appt.appointment_date.isoformat(),
+                slot_start=appt.slot_start.strftime("%H:%M"),
+                slot_end=appt.slot_end.strftime("%H:%M"),
+                fee=appt.fee_amount,
             )
             return {**state, "response": reply, "metadata": {"step": "booked", "token": appt.token_number, "appointment_id": appt.id}}
         except BookingError as exc:
             session.pop("slot_start", None)
             session.pop("awaiting_patient_details", None)
+            session.pop("awaiting_confirmation", None)
             avail_info = get_doctor_slots_for_date(db, doctor, target_date)
             open_slots = [s["slot_start"] for s in avail_info.get("slots", []) if s["available"]]
-            slot_hint = ", ".join(open_slots[:8]) if open_slots else "No slots available on this date."
+            if not open_slots:
+                session.pop("date", None)
+                return {
+                    **state,
+                    "response": f"Could not book that slot: {exc.message}\nNo slots remain on {target_date.isoformat()}. Please choose another date.",
+                    "metadata": {"step": "select_date", "error": exc.message, "buttons": _date_buttons()},
+                }
+            slot_hint = ", ".join(open_slots)
             return {
                 **state,
                 "response": f"Could not book that slot: {exc.message}\nAvailable slots on {target_date.isoformat()}: {slot_hint}",
-                "metadata": {"step": "select_slot", "error": exc.message},
+                "metadata": {"step": "select_slot", "error": exc.message, "slots": open_slots, "buttons": _slot_buttons(open_slots)},
             }
 
     def cancellation_agent_node(state: AgentState) -> AgentState:
@@ -997,7 +1150,7 @@ def run_agent_turn(
             my_appts = (
                 db.query(Appointment)
                 .filter(
-                    Appointment.telegram_id == telegram_id,
+                    Appointment.telegram_id == str(telegram_id),
                     Appointment.status.in_(ACTIVE_APPOINTMENT_STATUSES),
                 )
                 .order_by(Appointment.appointment_date.asc(), Appointment.slot_start.asc())
@@ -1005,16 +1158,19 @@ def run_agent_turn(
             )
             if my_appts:
                 lines = []
+                cancel_btns = []
                 for a in my_appts:
                     doc = db.query(Doctor).filter(Doctor.id == a.doctor_id).first()
-                    lines.append(f"• {a.token_number} ({doc.name if doc else 'Doctor'}, {a.appointment_date.isoformat()} {a.slot_start.strftime('%H:%M')})")
+                    doc_name = doc.name if doc else "Doctor"
+                    lines.append(f"• {a.token_number} ({doc_name}, {a.appointment_date.isoformat()} {a.slot_start.strftime('%H:%M')})")
+                    cancel_btns.append({"text": f"❌ {a.token_number}", "callback_data": f"cancel {a.token_number}"})
                 return {
                     **state,
                     "response": (
-                        "Please enter the Appointment Token ID you want to cancel (e.g., MD-20261214-AB12).\n\n"
+                        "Tap an appointment below to cancel, or enter its Token ID (e.g., MD-20261214-AB12).\n\n"
                         "Your active appointments:\n" + "\n".join(lines)
                     ),
-                    "metadata": {"step": "ask_cancel_token"},
+                    "metadata": {"step": "ask_cancel_token", "buttons": _chunk_buttons(cancel_btns, 1)},
                 }
             session.clear()
             return {
@@ -1085,7 +1241,7 @@ def run_agent_turn(
         filtered = [
             a for a in appts
             if (datetime.combine(a.appointment_date, a.slot_start) < now_ist) == want_past
-        ][:5]
+        ][:15]
 
         label = "Past" if want_past else "Present / Upcoming"
         if not filtered:
@@ -1107,10 +1263,10 @@ def run_agent_turn(
         hospital = db.query(Hospital).first()
 
         # 1. Identify exactly what the patient is asking
-        if re.search(r"\b(timing|timings|opening|open|closed|closing|opd hours)\b", low):
-            topic = "timings"
-        elif re.search(r"\b(holiday|holidays|christmas|new year)\b", low):
+        if re.search(r"\b(holiday|holidays|christmas|new year|diwali|republic day|independence day)\b", low):
             topic = "holidays"
+        elif re.search(r"\b(timing|timings|opening|open|closed|closing|opd hours)\b", low):
+            topic = "timings"
         elif re.search(r"\b(address|location|where are you)\b", low):
             topic = "address"
         elif re.search(r"\b(phone|contact|email|call|number)\b", low):

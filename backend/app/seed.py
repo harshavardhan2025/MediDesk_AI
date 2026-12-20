@@ -1,4 +1,5 @@
 from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -65,7 +66,7 @@ def seed_database(db: Session) -> None:
             "sun": "Closed",
         },
         emergency_contact="108 / +91-80-4567-8999",
-        holidays=[{"date": f"{date.today().year}-12-25", "name": "Christmas Day"}],
+        holidays=[{"date": f"{datetime.now(ZoneInfo('Asia/Kolkata')).date().year}-12-25", "name": "Christmas Day"}],
         policies_summary=(
             "OPD consultations require prior slot booking. Automatic cancellation is allowed up to 2 hours "
             "before the appointment; requests within 2 hours require staff approval."
@@ -199,7 +200,7 @@ def seed_database(db: Session) -> None:
     db.add_all([p1, p2, p3])
     db.flush()
 
-    today = date.today()
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     yesterday = today - timedelta(days=1)
     tomorrow = today + timedelta(days=1)
     # Ensure tomorrow isn't Sunday for sample appointments

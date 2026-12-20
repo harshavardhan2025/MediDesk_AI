@@ -1,5 +1,6 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -28,4 +29,4 @@ def daily_closing(
     db: Session = Depends(get_db),
     _staff: StaffUser = Depends(get_current_staff),
 ):
-    return get_daily_closing_report(db, target_date or date.today())
+    return get_daily_closing_report(db, target_date or datetime.now(ZoneInfo("Asia/Kolkata")).date())

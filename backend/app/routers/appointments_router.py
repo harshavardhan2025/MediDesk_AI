@@ -323,6 +323,7 @@ def create_patient(
     record_audit_log(db, "patient_created", "patient", str(pat.id), staff.id)
     db.commit()
     db.refresh(pat)
+    ws_manager.broadcast_sync("patient_created", {"id": pat.id})
     return {"id": pat.id, "full_name": pat.full_name, "phone_last4": pat.phone_last4}
 
 
