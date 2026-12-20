@@ -17,12 +17,15 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 720
     REQUIRE_ADMIN_AUTH: bool = False
+    ADMIN_LOGIN_ID: str = "9866963013"
+    ADMIN_LOGIN_PASSWORD: str = "9866"
     TIMEZONE: str = "Asia/Kolkata"
     ENCRYPTION_KEY: str = ""  # Optional base64 Fernet key; auto-derived from JWT_SECRET_KEY if empty
 
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "openai/gpt-oss-20b"
     TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_BOT_USERNAME: str = "MediDesk_bot"
     TELEGRAM_MODE: str = "auto"  # auto | polling | webhook | off
     TELEGRAM_WEBHOOK_SECRET: str = ""
 

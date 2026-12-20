@@ -1,12 +1,17 @@
+import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
+import jwt
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.database import get_db
 from app.models import AuditLog, StaffUser
 from app.schemas import LoginRequest, OTPVerifyRequest, StaffCreate, StaffUpdate
 from app.security import (
+    bearer_scheme,
     create_access_token,
     get_current_staff,
     hash_password,
@@ -20,9 +25,42 @@ router = APIRouter(prefix="/api/auth", tags=["Auth & Staff"])
 
 @router.post("/login")
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
-    staff = db.query(StaffUser).filter(StaffUser.email == payload.email.strip().lower()).first()
+    settings = get_settings()
+    raw_id = (payload.identifier or payload.email or "").strip()
+    if not raw_id:
+        raise HTTPException(status_code=400, detail="Login ID or email is required")
+
+    # Management ID + Password login (configured via ADMIN_LOGIN_ID / ADMIN_LOGIN_PASSWORD)
+    if (
+        settings.ADMIN_LOGIN_ID
+        and settings.ADMIN_LOGIN_PASSWORD
+        and hmac.compare_digest(raw_id, settings.ADMIN_LOGIN_ID)
+    ):
+        if not hmac.compare_digest(payload.password, settings.ADMIN_LOGIN_PASSWORD):
+            raise HTTPException(status_code=401, detail="Invalid Management ID or password")
+        admin = db.query(StaffUser).filter(StaffUser.role == "admin", StaffUser.is_active.is_(True)).first()
+        if not admin:
+            admin = StaffUser(
+                email="admin@medidesk.ai",
+                full_name="Hospital Admin",
+                role="admin",
+                hashed_password=hash_password(secrets.token_hex(16)),
+                is_active=True,
+            )
+            db.add(admin)
+            db.flush()
+        token = create_access_token(admin)
+        record_audit_log(db, "management_login", "staff_user", str(admin.id), admin.id)
+        db.commit()
+        return {
+            "access_token": token,
+            "token_type": "bearer",
+            "user": {"id": admin.id, "email": admin.email, "full_name": admin.full_name, "role": admin.role},
+        }
+
+    staff = db.query(StaffUser).filter(StaffUser.email == raw_id.lower()).first()
     if not staff or not verify_password(payload.password, staff.hashed_password):
-        raise HTTPException(status_code=401, detail="Invalid email or password")
+        raise HTTPException(status_code=401, detail="Invalid ID/email or password")
     if not staff.is_active:
         raise HTTPException(status_code=403, detail="Account is deactivated")
 
@@ -34,6 +72,26 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
         "token_type": "bearer",
         "user": {"id": staff.id, "email": staff.email, "full_name": staff.full_name, "role": staff.role},
     }
+
+
+@router.get("/verify")
+def verify_session(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+):
+    """Strictly verify a Bearer JWT without falling back to single-admin dev mode."""
+    if credentials is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    settings = get_settings()
+    try:
+        payload = jwt.decode(credentials.credentials, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        staff_id = int(payload["sub"])
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    staff = db.query(StaffUser).filter(StaffUser.id == staff_id, StaffUser.is_active.is_(True)).first()
+    if not staff:
+        raise HTTPException(status_code=401, detail="Account not found or inactive")
+    return {"id": staff.id, "email": staff.email, "full_name": staff.full_name, "role": staff.role}
 
 
 @router.post("/request-otp")

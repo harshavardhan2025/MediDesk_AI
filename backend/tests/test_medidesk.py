@@ -521,3 +521,28 @@ def test_supervisor_and_router_regressions(client, db_session):
         files={"file": ("evil.html", b"<script>alert(1)</script>", "text/html")},
     )
     assert bad_img.status_code == 400
+
+
+def test_management_login_and_strict_verify(client):
+    # Unauthenticated strict verify must return 401 even when REQUIRE_ADMIN_AUTH=False
+    assert client.get("/api/auth/verify").status_code == 401
+    assert client.get("/api/auth/verify", headers={"Authorization": "Bearer invalid.jwt.token"}).status_code == 401
+
+    # Wrong password rejected
+    bad = client.post("/api/auth/login", json={"identifier": "9866963013", "password": "wrong"})
+    assert bad.status_code == 401
+
+    # Valid Management ID + Password succeeds and passes strict verify
+    ok = client.post("/api/auth/login", json={"identifier": "9866963013", "password": "9866"})
+    assert ok.status_code == 200
+    token = ok.json()["access_token"]
+    assert ok.json()["user"]["role"] == "admin"
+
+    ver = client.get("/api/auth/verify", headers={"Authorization": f"Bearer {token}"})
+    assert ver.status_code == 200
+    assert ver.json()["role"] == "admin"
+
+    # Public hospital endpoint exposes Telegram URL
+    hosp = client.get("/api/hospital")
+    assert hosp.status_code == 200
+    assert hosp.json()["telegram_url"].startswith("https://t.me/")

@@ -21,6 +21,8 @@ def get_hospital_info(db: Session = Depends(get_db)):
     if not hospital:
         raise HTTPException(status_code=404, detail="Hospital not configured")
     policy = db.query(HospitalPolicy).filter(HospitalPolicy.hospital_id == hospital.id).first()
+    settings = get_settings()
+    bot_handle = (settings.TELEGRAM_BOT_USERNAME or "MediDesk_bot").lstrip("@")
     return {
         "id": hospital.id,
         "name": hospital.name,
@@ -29,6 +31,8 @@ def get_hospital_info(db: Session = Depends(get_db)):
         "contact_phone": hospital.contact_phone,
         "contact_email": hospital.contact_email,
         "website": hospital.website,
+        "telegram_bot_username": bot_handle,
+        "telegram_url": f"https://t.me/{bot_handle}",
         "facilities": hospital.facilities or [],
         "timings": hospital.timings or {},
         "emergency_contact": hospital.emergency_contact,

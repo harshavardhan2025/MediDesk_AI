@@ -6,14 +6,17 @@ import {
   Building2,
   CalendarClock,
   CalendarDays,
+  Globe,
   LayoutDashboard,
+  LogOut,
   Moon,
   Stethoscope,
   Sun,
   Users,
   Wifi,
 } from 'lucide-react'
-import { connectDashboardWS } from './api'
+import { apiFetch, connectDashboardWS, getToken, setToken } from './api'
+import PublicHospitalPage from './pages/PublicHospitalPage'
 import OverviewPage from './pages/OverviewPage'
 import HospitalInfoPage from './pages/HospitalInfoPage'
 import DoctorsPage from './pages/DoctorsPage'
@@ -36,7 +39,16 @@ const NAV_ITEMS = [
   { id: 'ai_bot', label: 'AI Knowledge & Bot', icon: BookOpen },
 ]
 
+function wantsAdminRoute() {
+  return window.location.pathname.startsWith('/admin') || window.location.hash === '#admin'
+}
+
 export default function App() {
+  const [adminUser, setAdminUser] = useState(null)
+  const [authChecking, setAuthChecking] = useState(() => Boolean(getToken()))
+  const [viewMode, setViewMode] = useState(() => (wantsAdminRoute() ? 'admin' : 'public'))
+  const [showLoginOnLoad, setShowLoginOnLoad] = useState(() => wantsAdminRoute())
+
   const [activeTab, setActiveTab] = useState('overview')
   const [subTab, setSubTab] = useState({
     patients_payments: 'patients',
@@ -51,6 +63,28 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark-theme', darkMode)
   }, [darkMode])
+
+  useEffect(() => {
+    const token = getToken()
+    if (!token) {
+      setAuthChecking(false)
+      return
+    }
+    apiFetch('/api/auth/verify')
+      .then((user) => {
+        setAdminUser(user)
+        if (wantsAdminRoute()) {
+          setViewMode('admin')
+          setShowLoginOnLoad(false)
+        }
+      })
+      .catch(() => {
+        setToken(null)
+        setAdminUser(null)
+        setViewMode('public')
+      })
+      .finally(() => setAuthChecking(false))
+  }, [])
 
   const toggleTheme = () => {
     setDarkMode((prev) => {
@@ -67,7 +101,47 @@ export default function App() {
     setActiveTab(tabId)
   }
 
+  const handleAdminLogin = (user) => {
+    setAdminUser(user)
+    setViewMode('admin')
+    setShowLoginOnLoad(false)
+    if (!window.location.pathname.startsWith('/admin')) {
+      window.history.replaceState(null, '', '/admin')
+    }
+  }
+
+  const handleLogout = () => {
+    setToken(null)
+    setAdminUser(null)
+    setWsConnected(false)
+    setViewMode('public')
+    setShowLoginOnLoad(false)
+    if (window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/')
+    }
+  }
+
+  const openPublicWebsite = () => {
+    setViewMode('public')
+    setShowLoginOnLoad(false)
+    if (window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/')
+    }
+  }
+
+  const openAdminPortal = () => {
+    if (!adminUser) return
+    setViewMode('admin')
+    if (!window.location.pathname.startsWith('/admin')) {
+      window.history.replaceState(null, '', '/admin')
+    }
+  }
+
   useEffect(() => {
+    if (!adminUser || viewMode !== 'admin') {
+      setWsConnected(false)
+      return
+    }
     let ws = null
     let retryTimer = null
     let unmounted = false
@@ -99,7 +173,28 @@ export default function App() {
       if (retryTimer) clearTimeout(retryTimer)
       if (ws && typeof ws.close === 'function') ws.close()
     }
-  }, [])
+  }, [adminUser, viewMode])
+
+  if (authChecking) {
+    return (
+      <div className={`min-h-screen flex items-center justify-center bg-slate-50 text-slate-500 text-sm ${darkMode ? 'dark-theme' : ''}`}>
+        Loading MediDesk...
+      </div>
+    )
+  }
+
+  if (!adminUser || viewMode !== 'admin') {
+    return (
+      <PublicHospitalPage
+        darkMode={darkMode}
+        onToggleTheme={toggleTheme}
+        onAdminLogin={handleAdminLogin}
+        initialShowLogin={!adminUser && showLoginOnLoad}
+        isAdminLoggedIn={Boolean(adminUser)}
+        onOpenAdminPortal={openAdminPortal}
+      />
+    )
+  }
 
   const activeItem = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0]
 
@@ -132,7 +227,7 @@ export default function App() {
           </div>
           <div>
             <h1 className="font-bold text-white leading-tight">MediDesk</h1>
-            <p className="text-[11px] text-slate-400">Official Hospital Portal</p>
+            <p className="text-[11px] text-slate-400">Management Portal</p>
           </div>
         </div>
 
@@ -158,24 +253,38 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-800 text-xs space-y-2.5">
+        <div className="p-4 border-t border-slate-800 text-xs space-y-2">
+          <button
+            type="button"
+            onClick={openPublicWebsite}
+            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-teal-300 font-medium transition"
+          >
+            <Globe className="w-3.5 h-3.5" />
+            <span>View Public Website</span>
+          </button>
           <button
             type="button"
             onClick={toggleTheme}
-            className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition"
+            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition"
           >
-            <span className="inline-flex items-center gap-2">
-              {darkMode ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-slate-300" />}
-              {darkMode ? 'White Theme' : 'Black Theme'}
-            </span>
+            {darkMode ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-slate-300" />}
+            <span>{darkMode ? 'White Theme' : 'Black Theme'}</span>
           </button>
-          <div className="flex items-center justify-between text-slate-400">
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg bg-rose-950/60 hover:bg-rose-900/80 text-rose-300 border border-rose-800/50 font-medium transition"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Logout</span>
+          </button>
+          <div className="flex items-center justify-between text-slate-400 pt-1">
             <span className="inline-flex items-center gap-1.5">
               <Wifi className={`w-3.5 h-3.5 ${wsConnected ? 'text-emerald-400' : 'text-slate-500'}`} />
               {wsConnected ? 'Live Sync Active' : 'Connecting...'}
             </span>
           </div>
-          <p className="font-semibold text-white">Hospital Admin</p>
+          <p className="font-semibold text-white truncate">{adminUser.full_name || 'Hospital Admin'}</p>
         </div>
       </aside>
 
